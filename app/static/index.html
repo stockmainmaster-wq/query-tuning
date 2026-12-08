@@ -389,7 +389,8 @@
     </div>
 
     <div class="btn-row">
-      <button id="btnRunTune" class="primary" onclick="runTune()">자동 튜닝 실행</button>
+      <button id="btnRunLocal" class="primary" onclick="runTune('rule')">로컬 엔진 자동 튜닝 (무제한)</button>
+      <button id="btnRunAi" class="secondary" onclick="runTune('ai')">AI 심화 튜닝 (Gemini)</button>
       <button class="secondary" onclick="loadSampleSql()">샘플 SQL 넣기</button>
       <button class="secondary" onclick="compareOrigAndCorrected()">원문 ↔ 보정 SQL 즉시 비교</button>
     </div>
@@ -916,8 +917,9 @@
       renderXplanPreview(document.getElementById("planInput").value);
     }
 
-    async function runTune() {
-      const btn = document.getElementById("btnRunTune");
+    async function runTune(mode = "rule") {
+      const btnLocal = document.getElementById("btnRunLocal");
+      const btnAi = document.getElementById("btnRunAi");
       const reportArea = document.getElementById("tuneReportArea");
       const sql = document.getElementById("sqlInput").value;
       const plan = document.getElementById("planInput").value;
@@ -929,15 +931,17 @@
       }
 
       renderXplanPreview(plan);
-      btn.disabled = true;
-      btn.textContent = "튜닝 분석 중...";
-      reportArea.innerHTML = `<div class="info-box">Oracle CBO 메타데이터 및 과거 학습 사례를 결합해 분석 중입니다...</div>`;
+      btnLocal.disabled = true;
+      btnAi.disabled = true;
+      if (mode === "ai") btnAi.textContent = "Gemini 분석 중...";
+      else btnLocal.textContent = "로컬 엔진 분석 중...";
+      reportArea.innerHTML = `<div class="info-box">${mode === "ai" ? "Gemini AI" : "로컬 AST + CBO 통계 엔진"}으로 분석 중입니다...</div>`;
 
       try {
         const data = await fetchJsonSafe("/api/tune", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sql, execution_plan: plan, bind_samples: binds })
+          body: JSON.stringify({ sql, execution_plan: plan, bind_samples: binds, mode })
         });
 
         const tr = data.tuning_result || {};
@@ -1000,8 +1004,10 @@
       } catch (err) {
         reportArea.innerHTML = `<div class="error-banner"><strong>튜닝 요청 실패:</strong> ${escapeHtml(err.message)}</div>`;
       } finally {
-        btn.disabled = false;
-        btn.textContent = "자동 튜닝 실행";
+        btnLocal.disabled = false;
+        btnAi.disabled = false;
+        btnLocal.textContent = "로컬 엔진 자동 튜닝 (무제한)";
+        btnAi.textContent = "AI 심화 튜닝 (Gemini)";
       }
     }
 

@@ -14,6 +14,7 @@ from app.config import GEMINI_API_KEY, GEMINI_MODEL
 from app.services.oracle_parser import analyze_oracle_sql, parse_oracle_ddl
 from app.services.stats_importer import merge_oracle_stats_csv
 from app.services.storage_sync import store
+from app.services.rule_tuner import tune_oracle_query_local
 from app.services.tuner import tune_oracle_query
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class TuneRequest(BaseModel):
     sql: str = Field(..., min_length=5)
     execution_plan: str = ""
     bind_samples: str = ""
+    mode: str = "rule"  # "rule" (무제한 로컬 엔진) | "ai" (Gemini 심화 튜닝)
 
 
 class DDLUploadRequest(BaseModel):
@@ -106,7 +108,9 @@ async def health():
 @app.post("/api/tune")
 async def api_tune(req: TuneRequest):
     try:
-        return tune_oracle_query(req.sql, req.execution_plan, req.bind_samples)
+        if req.mode.lower() == "ai":
+            return tune_oracle_query(req.sql, req.execution_plan, req.bind_samples)
+        return tune_oracle_query_local(req.sql, req.execution_plan, req.bind_samples)
     except HTTPException:
         raise
     except Exception as exc:
