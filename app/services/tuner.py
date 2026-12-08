@@ -1,4 +1,6 @@
 import json
+import logging
+import re
 from typing import Any
 from google import genai
 from google.genai import types
@@ -6,6 +8,51 @@ from google.genai import types
 from app.config import GEMINI_API_KEY, GEMINI_MODEL
 from app.services.oracle_parser import analyze_oracle_sql
 from app.services.storage_sync import store
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_json_response(raw_text: str | None) -> dict[str, Any]:
+    """마크다운 코드펜스나 앞뒤 설명 텍스트가 섞여도 JSON 객체를 안전하게 추출"""
+    if not raw_text or not raw_text.strip():
+        raise ValueError("Gemini API가 빈 응답을 반환했습니다.")
+
+    cleaned = raw_text.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            parsed = json.loads(cleaned[start : end + 1])
+        else:
+            raise
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Gemini JSON 응답 최상위 구조가 객체(dict)가 아닙니다.")
+    return parsed
+
+
+def _normalize_tuning_result(raw: dict[str, Any], fallback_sql: str) -> dict[str, Any]:
+    def _as_list(val: Any) -> list[str]:
+        if isinstance(val, list):
+            return [str(x) for x in val if x is not None and str(x).strip()]
+        if isinstance(val, str) and val.strip():
+            return [val.strip()]
+        return []
+
+    return {
+        "tuned_sql": str(raw.get("tuned_sql") or fallback_sql),
+        "bottlenecks": _as_list(raw.get("bottlenecks")),
+        "changes_summary": _as_list(raw.get("changes_summary")),
+        "index_recommendations": _as_list(raw.get("index_recommendations")),
+        "oracle_hints": _as_list(raw.get("oracle_hints")),
+        "expected_improvement": str(raw.get("expected_improvement") or "-"),
+    }
 
 
 def retrieve_similar_cases(
@@ -60,12 +107,16 @@ def tune_oracle_query(
 
     if not GEMINI_API_KEY:
         return {
+            "model_used": GEMINI_MODEL,
+            "ai_status": "skipped",
+            "ai_error": None,
             "analysis": analysis,
             "matched_tables": list(matched_schemas.keys()),
             "similar_cases_used": [c.get("id") for c in similar_cases],
             "tuning_result": {
                 "tuned_sql": sql,
                 "bottlenecks": analysis["anti_patterns"] or ["GEMINI_API_KEY 미설정 상태 (정적 분석만 수행)"],
+                "changes_summary": [],
                 "index_recommendations": [],
                 "oracle_hints": [],
                 "expected_improvement": "Render 환경변수에 GEMINI_API_KEY를 등록하면 AI 튜닝이 활성화됩니다.",
@@ -103,21 +154,44 @@ def tune_oracle_query(
         indent=2,
     )
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=user_prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            temperature=0.2,
-        ),
-    )
-
-    tuning_json = json.loads(response.text)
-    return {
-        "analysis": analysis,
-        "matched_tables": list(matched_schemas.keys()),
-        "similar_cases_used": [c.get("id") for c in similar_cases],
-        "tuning_result": tuning_json,
-    }
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                temperature=0.2,
+            ),
+        )
+        raw_json = _parse_json_response(getattr(response, "text", None))
+        tuning_json = _normalize_tuning_result(raw_json, sql)
+        return {
+            "model_used": GEMINI_MODEL,
+            "ai_status": "ok",
+            "ai_error": None,
+            "analysis": analysis,
+            "matched_tables": list(matched_schemas.keys()),
+            "similar_cases_used": [c.get("id") for c in similar_cases],
+            "tuning_result": tuning_json,
+        }
+    except Exception as exc:
+        logger.exception("Gemini tuning failed (model=%s): %s", GEMINI_MODEL, exc)
+        err_msg = f"[{GEMINI_MODEL}] {type(exc).__name__}: {exc}"
+        return {
+            "model_used": GEMINI_MODEL,
+            "ai_status": "error",
+            "ai_error": err_msg,
+            "analysis": analysis,
+            "matched_tables": list(matched_schemas.keys()),
+            "similar_cases_used": [c.get("id") for c in similar_cases],
+            "tuning_result": {
+                "tuned_sql": sql,
+                "bottlenecks": analysis["anti_patterns"] or ["정적 분석에서 탐지된 안티패턴 없음"],
+                "changes_summary": [f"AI 호출 오류로 정적 분석 결과만 반환됨: {err_msg}"],
+                "index_recommendations": [],
+                "oracle_hints": [],
+                "expected_improvement": "Render 환경변수(GEMINI_MODEL, GEMINI_API_KEY) 및 할당량을 확인한 뒤 다시 실행하세요.",
+            },
+        }

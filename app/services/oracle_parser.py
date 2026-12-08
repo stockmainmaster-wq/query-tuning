@@ -110,18 +110,19 @@ def analyze_oracle_sql(sql: str) -> dict[str, Any]:
 
     # 2. WHERE 절 인덱스 컬럼 좌변 가공 (TO_CHAR, SUBSTR, NVL, TRUNC 등)
     for where in parsed.find_all(exp.Where):
-        for eq in where.find_all((exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between)):
-            left = eq.this
-            if isinstance(left, (exp.Func, exp.Anonymous)) and list(left.find_all(exp.Column)):
+        for cmp_node in where.find_all(exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between):
+            left = cmp_node.this
+            if left is not None and isinstance(left, (exp.Func, exp.Anonymous)) and list(left.find_all(exp.Column)):
                 result["anti_patterns"].append(
                     f"INDEX_COLUMN_TRANSFORM: WHERE 좌변 가공 탐지 ({left.sql(dialect='oracle')}) - 인덱스 미사용 유발"
                 )
         for like in where.find_all(exp.Like):
-            pattern = like.expression.sql(dialect="oracle")
-            if pattern.startswith("'%"):
-                result["anti_patterns"].append(
-                    f"LEADING_WILDCARD_LIKE: 선행 와일드카드 검색 ({like.sql(dialect='oracle')}) - Full Scan 유발"
-                )
+            if like.expression is not None:
+                pattern = like.expression.sql(dialect="oracle")
+                if pattern.startswith("'%"):
+                    result["anti_patterns"].append(
+                        f"LEADING_WILDCARD_LIKE: 선행 와일드카드 검색 ({like.sql(dialect='oracle')}) - Full Scan 유발"
+                    )
         if any(True for _ in where.find_all(exp.Or)):
             result["anti_patterns"].append("OR_PREDICATE: WHERE 절 OR 조건 - CONCATENATION 또는 UNION ALL 분리 검토 필요")
 

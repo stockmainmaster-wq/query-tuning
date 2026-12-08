@@ -153,6 +153,17 @@
     .badge.eq { background: #f1f5f9; color: #475569; }
     .badge.gold { background: #fef08a; color: #854d0e; }
 
+    .error-banner {
+      background: #fef2f2;
+      border: 1px solid #fca5a5;
+      color: #991b1b;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 12px;
+      word-break: break-word;
+    }
+
     /* SQL Diff Viewer */
     .diff-card {
       margin-top: 18px;
@@ -503,7 +514,7 @@
     let diffDebounceTimer = null;
 
     // ------------------------------------------------------------------
-    // HTML Escape & Helpers
+    // Safe Fetch & HTML Escape Helpers
     // ------------------------------------------------------------------
     function escapeHtml(str) {
       return String(str ?? "")
@@ -517,6 +528,27 @@
     function normalizeLine(line, ignoreSpace) {
       if (!ignoreSpace) return line;
       return line.replace(/\s+/g, " ").trim();
+    }
+
+    async function fetchJsonSafe(url, options = {}) {
+      const res = await fetch(url, options);
+      const rawText = await res.text();
+      let data = null;
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+      if (!res.ok) {
+        const detail = (data && (data.detail || data.message)) || rawText || res.statusText;
+        throw new Error(`HTTP ${res.status}: ${detail}`);
+      }
+      if (data === null) {
+        throw new Error(`JSON 응답 파싱 실패: ${rawText.slice(0, 200)}`);
+      }
+      return data;
     }
 
     async function copyToClipboard(text, label) {
@@ -914,16 +946,11 @@
       reportArea.innerHTML = `<div class="info-box">Oracle CBO 메타데이터 및 과거 학습 사례를 결합해 분석 중입니다...</div>`;
 
       try {
-        const res = await fetch("/api/tune", {
+        const data = await fetchJsonSafe("/api/tune", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sql, execution_plan: plan, bind_samples: binds })
         });
-        const data = await res.json();
-        if (!res.ok) {
-          reportArea.innerHTML = `<div class="info-box" style="border-color:#fca5a5;">오류: ${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
-          return;
-        }
 
         const tr = data.tuning_result || {};
         lastAiSql = tr.tuned_sql || "";
@@ -945,11 +972,17 @@
               </div>`).join("")
           : `<span class="muted">신규 인덱스 제안 없음</span>`;
 
+        const aiErrBanner = data.ai_error
+          ? `<div class="error-banner"><strong>AI 모델 호출 오류 (정적 분석만 표시됨):</strong> ${escapeHtml(data.ai_error)}</div>`
+          : "";
+
         reportArea.innerHTML = `
+          ${aiErrBanner}
           <div style="margin-bottom:10px;">
-            <strong>매칭 스키마:</strong>
+            <strong>사용 모델:</strong> <span class="badge eq">${escapeHtml(data.model_used || "-")}</span>
+            <strong style="margin-left:8px;">매칭 스키마:</strong>
             ${(data.matched_tables || []).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("") || '<span class="muted">없음</span>'}
-            <strong style="margin-left:10px;">참조 학습 사례:</strong>
+            <strong style="margin-left:8px;">참조 학습 사례:</strong>
             ${(data.similar_cases_used || []).map(c => `<span class="badge gold">${escapeHtml(c)}</span>`).join("") || '<span class="muted">없음</span>'}
           </div>
           <div class="report-grid">
@@ -977,7 +1010,7 @@
           </details>
         `;
       } catch (err) {
-        reportArea.innerHTML = `<div class="info-box" style="border-color:#fca5a5;">네트워크 오류: ${escapeHtml(err.message)}</div>`;
+        reportArea.innerHTML = `<div class="error-banner"><strong>튜닝 요청 실패:</strong> ${escapeHtml(err.message)}</div>`;
       } finally {
         btn.disabled = false;
         btn.textContent = "자동 튜닝 실행";
@@ -991,135 +1024,144 @@
         return isFloat ? parseFloat(v) : parseInt(v, 10);
       };
 
-      const res = await fetch("/api/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          original_sql: document.getElementById("sqlInput").value,
-          ai_tuned_sql: lastAiSql,
-          corrected_sql: document.getElementById("correctedSql").value,
-          correction_reason: document.getElementById("correctionReason").value,
-          before_ms: toNumOrNull("beforeMs", true),
-          after_ms: toNumOrNull("afterMs", true),
-          before_buffer_gets: toNumOrNull("beforeGets", false),
-          after_buffer_gets: toNumOrNull("afterGets", false),
-          verified_golden: document.getElementById("verifiedGolden").checked,
-          add_as_rule: document.getElementById("customRule").value
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        alert("저장 오류: " + (data.detail || JSON.stringify(data)));
-        return;
+      try {
+        const data = await fetchJsonSafe("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            original_sql: document.getElementById("sqlInput").value,
+            ai_tuned_sql: lastAiSql,
+            corrected_sql: document.getElementById("correctedSql").value,
+            correction_reason: document.getElementById("correctionReason").value,
+            before_ms: toNumOrNull("beforeMs", true),
+            after_ms: toNumOrNull("afterMs", true),
+            before_buffer_gets: toNumOrNull("beforeGets", false),
+            after_buffer_gets: toNumOrNull("afterGets", false),
+            verified_golden: document.getElementById("verifiedGolden").checked,
+            add_as_rule: document.getElementById("customRule").value
+          })
+        });
+        alert(`보정 사례(${data.case.id}) 저장 완료 | GitHub 동기화: ${data.sync.synced_github ? "성공" : "로컬만 저장"}`);
+      } catch (err) {
+        alert("저장 오류: " + err.message);
       }
-      alert(`보정 사례(${data.case.id}) 저장 완료 | GitHub 동기화: ${data.sync.synced_github ? "성공" : "로컬만 저장"}`);
     }
 
     async function uploadDDL() {
-      const res = await fetch("/api/schemas/ddl", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ddl: document.getElementById("ddlInput").value })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        alert("오류: " + (data.detail || JSON.stringify(data)));
-        return;
+      try {
+        const data = await fetchJsonSafe("/api/schemas/ddl", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ddl: document.getElementById("ddlInput").value })
+        });
+        alert(`스키마 반영 완료: ${(data.upserted || []).join(", ")}`);
+        loadSchemas();
+      } catch (err) {
+        alert("DDL 반영 오류: " + err.message);
       }
-      alert(`스키마 반영 완료: ${(data.upserted || []).join(", ")}`);
-      loadSchemas();
     }
 
     async function importStatsBundle() {
-      const res = await fetch("/api/stats/import-bundle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tables_csv: document.getElementById("tablesCsv").value,
-          columns_csv: document.getElementById("columnsCsv").value,
-          indexes_csv: document.getElementById("indexesCsv").value
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        alert("오류: " + (data.detail || JSON.stringify(data)));
-        return;
+      try {
+        const data = await fetchJsonSafe("/api/stats/import-bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tables_csv: document.getElementById("tablesCsv").value,
+            columns_csv: document.getElementById("columnsCsv").value,
+            indexes_csv: document.getElementById("indexesCsv").value
+          })
+        });
+        alert(
+          `병합 완료 (대상 테이블 ${data.tables_touched.length}개 | ` +
+          `테이블:${data.counts.table}, 컬럼:${data.counts.column}, 인덱스:${data.counts.index})`
+        );
+        loadStats();
+      } catch (err) {
+        alert("통계 병합 오류: " + err.message);
       }
-      alert(
-        `병합 완료 (대상 테이블 ${data.tables_touched.length}개 | ` +
-        `테이블:${data.counts.table}, 컬럼:${data.counts.column}, 인덱스:${data.counts.index})`
-      );
-      loadStats();
     }
 
     async function loadSchemas() {
-      const data = await (await fetch("/api/schemas")).json();
-      document.getElementById("schemaList").textContent = JSON.stringify(data, null, 2);
+      try {
+        const data = await fetchJsonSafe("/api/schemas");
+        document.getElementById("schemaList").textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        document.getElementById("schemaList").textContent = "조회 오류: " + err.message;
+      }
     }
 
     async function loadStats() {
-      const data = await (await fetch("/api/stats")).json();
-      document.getElementById("statsList").textContent = JSON.stringify(data, null, 2);
+      try {
+        const data = await fetchJsonSafe("/api/stats");
+        document.getElementById("statsList").textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        document.getElementById("statsList").textContent = "조회 오류: " + err.message;
+      }
     }
 
     async function loadFeedback() {
-      const data = await (await fetch("/api/feedback")).json();
-      const cases = data.cases || [];
-      const rules = data.rules || [];
-      document.getElementById("feedbackSummary").textContent = `누적 보정 사례 ${cases.length}건 · 사내 규칙 ${rules.length}건`;
-
-      const rulesArea = document.getElementById("rulesListArea");
-      rulesArea.innerHTML = rules.length
-        ? `<div class="info-box"><h4>적용 중인 사내 튜닝 규칙 (${rules.length})</h4><ul>${rules.map(r => `<li><strong>[${escapeHtml(r.id)}]</strong> ${escapeHtml(r.rule)}</li>`).join("")}</ul></div>`
-        : "";
-
       const cardsArea = document.getElementById("feedbackCardsArea");
-      if (!cases.length) {
-        cardsArea.innerHTML = `<div class="empty-msg">아직 저장된 보정 학습 사례가 없습니다.</div>`;
-        return;
-      }
+      try {
+        const data = await fetchJsonSafe("/api/feedback");
+        const cases = data.cases || [];
+        const rules = data.rules || [];
+        document.getElementById("feedbackSummary").textContent = `누적 보정 사례 ${cases.length}건 · 사내 규칙 ${rules.length}건`;
 
-      cardsArea.innerHTML = cases.map((c, idx) => {
-        const m = c.metrics || {};
-        const metricBadges = [];
-        if (m.before_ms != null && m.after_ms != null) metricBadges.push(`수행시간: ${m.before_ms}ms → ${m.after_ms}ms`);
-        if (m.before_buffer_gets != null && m.after_buffer_gets != null) metricBadges.push(`Buffer Gets: ${m.before_buffer_gets} → ${m.after_buffer_gets}`);
-        const diffRes = renderDiffHtml(c.original_sql || "", c.corrected_sql || "", "split", false, false);
+        const rulesArea = document.getElementById("rulesListArea");
+        rulesArea.innerHTML = rules.length
+          ? `<div class="info-box"><h4>적용 중인 사내 튜닝 규칙 (${rules.length})</h4><ul>${rules.map(r => `<li><strong>[${escapeHtml(r.id)}]</strong> ${escapeHtml(r.rule)}</li>`).join("")}</ul></div>`
+          : "";
 
-        return `
-          <div class="case-card">
-            <div class="case-head">
-              <div>
-                <strong>${escapeHtml(c.id)}</strong>
-                ${c.verified_golden ? '<span class="badge gold">GOLDEN</span>' : ''}
-                ${(c.tables || []).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("")}
-                ${(c.tags || []).map(tag => `<span class="badge eq">${escapeHtml(tag)}</span>`).join("")}
+        if (!cases.length) {
+          cardsArea.innerHTML = `<div class="empty-msg">아직 저장된 보정 학습 사례가 없습니다.</div>`;
+          return;
+        }
+
+        cardsArea.innerHTML = cases.map((c, idx) => {
+          const m = c.metrics || {};
+          const metricBadges = [];
+          if (m.before_ms != null && m.after_ms != null) metricBadges.push(`수행시간: ${m.before_ms}ms → ${m.after_ms}ms`);
+          if (m.before_buffer_gets != null && m.after_buffer_gets != null) metricBadges.push(`Buffer Gets: ${m.before_buffer_gets} → ${m.after_buffer_gets}`);
+          const diffRes = renderDiffHtml(c.original_sql || "", c.corrected_sql || "", "split", false, false);
+
+          return `
+            <div class="case-card">
+              <div class="case-head">
+                <div>
+                  <strong>${escapeHtml(c.id)}</strong>
+                  ${c.verified_golden ? '<span class="badge gold">GOLDEN</span>' : ''}
+                  ${(c.tables || []).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("")}
+                  ${(c.tags || []).map(tag => `<span class="badge eq">${escapeHtml(tag)}</span>`).join("")}
+                </div>
+                <span class="muted">${escapeHtml((c.created_at || "").slice(0, 19).replace("T", " "))}</span>
               </div>
-              <span class="muted">${escapeHtml((c.created_at || "").slice(0, 19).replace("T", " "))}</span>
+              <p style="margin:4px 0 8px;font-size:13px;"><strong>보정 사유:</strong> ${escapeHtml(c.correction_reason || "-")}</p>
+              ${metricBadges.length ? `<p class="muted" style="margin:0 0 8px;">실측 성능: ${escapeHtml(metricBadges.join(" | "))}</p>` : ""}
+              <details ${idx === 0 ? "open" : ""}>
+                <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#2563eb;">
+                  원문 ↔ 보정 SQL Diff 보기 (+${diffRes.stats.added} / -${diffRes.stats.deleted} / ~${diffRes.stats.modified})
+                </summary>
+                <div class="diff-card" style="margin-top:8px;">
+                  <div class="diff-headers"><div>원문 SQL</div><div>보정 최종 SQL</div></div>
+                  <div class="diff-scroll" style="max-height:300px;">${diffRes.html}</div>
+                </div>
+              </details>
             </div>
-            <p style="margin:4px 0 8px;font-size:13px;"><strong>보정 사유:</strong> ${escapeHtml(c.correction_reason || "-")}</p>
-            ${metricBadges.length ? `<p class="muted" style="margin:0 0 8px;">실측 성능: ${escapeHtml(metricBadges.join(" | "))}</p>` : ""}
-            <details ${idx === 0 ? "open" : ""}>
-              <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#2563eb;">
-                원문 ↔ 보정 SQL Diff 보기 (+${diffRes.stats.added} / -${diffRes.stats.deleted} / ~${diffRes.stats.modified})
-              </summary>
-              <div class="diff-card" style="margin-top:8px;">
-                <div class="diff-headers"><div>원문 SQL</div><div>보정 최종 SQL</div></div>
-                <div class="diff-scroll" style="max-height:300px;">${diffRes.html}</div>
-              </div>
-            </details>
-          </div>
-        `;
-      }).join("");
+          `;
+        }).join("");
+      } catch (err) {
+        cardsArea.innerHTML = `<div class="error-banner">학습 사례 조회 오류: ${escapeHtml(err.message)}</div>`;
+      }
     }
 
     async function checkHealth() {
       const badge = document.getElementById("healthBadge");
       try {
-        const res = await fetch("/health");
-        const data = await res.json();
+        const data = await fetchJsonSafe("/health");
         badge.classList.add("ok");
-        badge.textContent = `정상 (${data.github_sync_enabled ? "GitHub 동기화 ON" : "로컬 모드"})`;
+        const modelInfo = data.gemini_model ? ` · ${data.gemini_model}` : "";
+        badge.textContent = `정상${modelInfo} · ${data.github_sync_enabled ? "GitHub 동기화 ON" : "로컬 모드"}`;
       } catch {
         badge.textContent = "서버 연결 대기 중";
       }

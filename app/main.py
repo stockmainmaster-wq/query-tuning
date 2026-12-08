@@ -1,19 +1,22 @@
+import logging
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.config import GEMINI_API_KEY, GEMINI_MODEL
 from app.services.oracle_parser import analyze_oracle_sql, parse_oracle_ddl
 from app.services.stats_importer import merge_oracle_stats_csv
 from app.services.storage_sync import store
 from app.services.tuner import tune_oracle_query
 
+logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
@@ -25,6 +28,15 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Oracle Query Tuning System", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"서버 내부 오류 ({type(exc).__name__}): {exc}"},
+    )
 
 
 # --- Pydantic Models ---
@@ -84,6 +96,8 @@ async def health():
     return {
         "status": "ok",
         "github_sync_enabled": store.enabled,
+        "gemini_api_configured": bool(GEMINI_API_KEY),
+        "gemini_model": GEMINI_MODEL,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -91,7 +105,16 @@ async def health():
 # 1. 자동 튜닝
 @app.post("/api/tune")
 async def api_tune(req: TuneRequest):
-    return tune_oracle_query(req.sql, req.execution_plan, req.bind_samples)
+    try:
+        return tune_oracle_query(req.sql, req.execution_plan, req.bind_samples)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Tune endpoint failed: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail=f"튜닝 실행 중 오류 발생 ({type(exc).__name__}): {exc}",
+        ) from exc
 
 
 # 2. 테이블 스키마 관리
