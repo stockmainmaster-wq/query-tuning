@@ -1,4 +1,24 @@
 {
-  "cases": [],
+  "cases": [
+    {
+      "id": "CASE-93E70E66",
+      "tables": [],
+      "tags": [
+        "SQL_PARSE_WARNING"
+      ],
+      "original_sql": "",
+      "ai_tuned_sql": "",
+      "corrected_sql": "",
+      "correction_reason": "",
+      "metrics": {
+        "before_ms": null,
+        "after_ms": null,
+        "before_buffer_gets": null,
+        "after_buffer_gets": null
+      },
+      "verified_golden": false,
+      "created_at": "2026-12-08T01:38:18.304457+00:00"
+    }
+  ],
   "rules": []
 }
