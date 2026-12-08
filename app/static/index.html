@@ -5,164 +5,1044 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Oracle Query Tuning System</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
-    .tabs button { padding: 10px 16px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; border-radius: 6px; font-weight: 600; }
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --diff-add-bg: #ecfdf5;
+      --diff-add-num: #d1fae5;
+      --diff-add-word: #a7f3d0;
+      --diff-add-text: #065f46;
+      --diff-del-bg: #fef2f2;
+      --diff-del-num: #fee2e2;
+      --diff-del-word: #fecaca;
+      --diff-del-text: #991b1b;
+      --diff-empty-bg: #f1f5f9;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 1280px;
+      margin: 20px auto;
+      padding: 0 16px 40px;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    header.app-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    header.app-header h2 { margin: 0; font-size: 22px; }
+    .status-pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+      font-weight: 600;
+    }
+    .status-pill.ok { background: #dcfce7; color: #166534; }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tabs button {
+      padding: 10px 16px;
+      border: 1px solid #cbd5e1;
+      background: var(--card);
+      cursor: pointer;
+      border-radius: 8px;
+      font-weight: 600;
+      color: #334155;
+      transition: all 0.15s;
+    }
     .tabs button.active { background: #1e293b; color: #fff; border-color: #1e293b; }
-    .panel { display: none; background: #fff; padding: 20px; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .tabs button:hover:not(.active) { background: #f1f5f9; }
+
+    .panel {
+      display: none;
+      background: var(--card);
+      padding: 20px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
     .panel.active { display: block; }
-    textarea, input { width: 100%; box-sizing: border-box; padding: 10px; margin: 6px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: monospace; }
-    button.primary { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .badge { display: inline-block; padding: 2px 8px; background: #dbeafe; color: #1d4ed8; border-radius: 999px; font-size: 12px; margin-right: 6px; }
+
+    label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-top: 8px; }
+    textarea, input[type="text"], input[type="number"], select {
+      width: 100%;
+      padding: 10px;
+      margin: 6px 0 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      background: #fff;
+    }
+    textarea:focus, input:focus, select:focus {
+      outline: 2px solid rgba(37, 99, 235, 0.2);
+      border-color: var(--primary);
+    }
+
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button.primary {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    button.primary:hover { background: var(--primary-hover); }
+    button.primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary {
+      background: #fff;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12px;
+    }
+    button.secondary:hover { background: #f1f5f9; }
+    button.secondary.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+
+    pre.code-block {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 14px;
+      border-radius: 6px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      font-size: 12.5px;
+      margin: 8px 0;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 820px) {
+      .grid-2, .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-right: 6px;
+    }
+    .badge.add { background: #dcfce7; color: #166534; }
+    .badge.del { background: #fee2e2; color: #991b1b; }
+    .badge.mod { background: #fef3c7; color: #92400e; }
+    .badge.eq { background: #f1f5f9; color: #475569; }
+    .badge.gold { background: #fef08a; color: #854d0e; }
+
+    /* SQL Diff Viewer */
+    .diff-card {
+      margin-top: 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .diff-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #f1f5f9;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    .diff-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .diff-controls select {
+      width: auto;
+      margin: 0;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-family: inherit;
+      font-weight: 600;
+    }
+    .diff-controls label.inline-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin: 0 4px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .diff-stats { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+    .diff-headers {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: #e2e8f0;
+      border-bottom: 1px solid #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .diff-headers div { padding: 6px 12px; }
+    .diff-headers div:first-child { border-right: 1px solid #cbd5e1; }
+
+    .diff-scroll {
+      max-height: 480px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    table.diff-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    table.diff-table td {
+      padding: 2px 8px;
+      vertical-align: top;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    table.diff-table td.ln {
+      text-align: right;
+      color: #94a3b8;
+      user-select: none;
+      padding-right: 8px;
+      border-right: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    table.diff-table td.sign {
+      text-align: center;
+      user-select: none;
+      font-weight: 700;
+      padding: 2px 2px;
+    }
+    table.diff-table td.split-divider {
+      border-left: 2px solid #cbd5e1;
+    }
+    table.diff-table td.code-del, table.diff-table tr.row-del td.code {
+      background: var(--diff-del-bg);
+      color: var(--diff-del-text);
+    }
+    table.diff-table td.ln-del {
+      background: var(--diff-del-num);
+      color: #b91c1c;
+    }
+    table.diff-table td.code-add, table.diff-table tr.row-add td.code {
+      background: var(--diff-add-bg);
+      color: var(--diff-add-text);
+    }
+    table.diff-table td.ln-add {
+      background: var(--diff-add-num);
+      color: #047857;
+    }
+    table.diff-table td.code-empty {
+      background: var(--diff-empty-bg);
+    }
+    mark.tok-del {
+      background: var(--diff-del-word);
+      color: #7f1d1d;
+      border-radius: 2px;
+      padding: 0 1px;
+    }
+    mark.tok-add {
+      background: var(--diff-add-word);
+      color: #064e3b;
+      border-radius: 2px;
+      padding: 0 1px;
+    }
+
+    /* Report & XPLAN Cards */
+    .report-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 16px;
+    }
+    @media (max-width: 820px) {
+      .report-grid { grid-template-columns: 1fr; }
+    }
+    .info-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      background: #f8fafc;
+    }
+    .info-box h4 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .info-box ul { margin: 0; padding-left: 18px; font-size: 13px; }
+    .info-box li { margin-bottom: 5px; }
+
+    .xplan-box {
+      margin-top: 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .xplan-header {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .xplan-body {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      max-height: 240px;
+    }
+    .xplan-line { white-space: pre; padding: 1px 4px; border-radius: 3px; }
+    .xplan-line.sev-high { background: rgba(239, 68, 68, 0.25); color: #fecaca; font-weight: 600; }
+    .xplan-line.sev-mid { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+
+    .case-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 12px;
+      background: #fff;
+    }
+    .case-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    .empty-msg { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
   </style>
 </head>
 <body>
-  <h2>Oracle 쿼리 자동 튜닝 &amp; 학습 시스템</h2>
+  <header class="app-header">
+    <h2>Oracle 쿼리 자동 튜닝 &amp; 학습 시스템</h2>
+    <span id="healthBadge" class="status-pill">서버 상태 확인 중...</span>
+  </header>
+
   <div class="tabs">
-    <button class="active" onclick="showTab('tune', this)">1. 자동 튜닝 &amp; 보정</button>
+    <button class="active" onclick="showTab('tune', this)">1. 자동 튜닝 &amp; SQL Diff</button>
     <button onclick="showTab('schema', this)">2. 스키마 관리 (DDL)</button>
     <button onclick="showTab('stats', this)">3. 통계정보 관리 (CSV)</button>
-    <button onclick="showTab('feedback', this)">4. 학습 사례 조회</button>
+    <button onclick="showTab('feedback', this)">4. 학습 사례 &amp; 규칙</button>
   </div>
 
-  <!-- 1. 자동 튜닝 & 보정 -->
+  <!-- 1. 자동 튜닝 & SQL Diff & 보정 -->
   <div id="tune" class="panel active">
-    <label>원문 Oracle SQL</label>
-    <textarea id="sqlInput" rows="7" placeholder="SELECT * FROM ORDERS WHERE TO_CHAR(ORDER_DT, 'YYYYMM') = '202612'"></textarea>
-    <div class="grid">
+    <label for="sqlInput">원문 Oracle SQL</label>
+    <textarea id="sqlInput" rows="7" placeholder="SELECT *&#10;  FROM ORDERS&#10; WHERE TO_CHAR(ORDER_DT, 'YYYYMM') = '202612'"></textarea>
+
+    <div class="grid-2">
       <div>
-        <label>실행계획 (선택 - DBMS_XPLAN 출력)</label>
-        <textarea id="planInput" rows="4"></textarea>
+        <label for="planInput">실행계획 (선택 - DBMS_XPLAN 출력)</label>
+        <textarea id="planInput" rows="4" placeholder="DBMS_XPLAN.DISPLAY_CURSOR 출력 붙여넣기 시 병목 오퍼레이션을 자동 강조합니다."></textarea>
       </div>
       <div>
-        <label>바인드 변수 예시 (선택)</label>
+        <label for="bindInput">바인드 변수 예시 (선택)</label>
         <textarea id="bindInput" rows="4" placeholder=":P_YM = '202612'"></textarea>
       </div>
     </div>
-    <button class="primary" onclick="runTune()">자동 튜닝 실행</button>
-    <div id="tuneOutput" style="margin-top:16px;"></div>
 
-    <hr style="margin:24px 0;" />
+    <div class="btn-row">
+      <button id="btnRunTune" class="primary" onclick="runTune()">자동 튜닝 실행</button>
+      <button class="secondary" onclick="loadSampleSql()">샘플 SQL 넣기</button>
+      <button class="secondary" onclick="compareOrigAndCorrected()">원문 ↔ 보정 SQL 즉시 비교</button>
+    </div>
+
+    <!-- DBMS_XPLAN 병목 하이라이터 -->
+    <div id="xplanPreview" class="xplan-box" style="display:none;"></div>
+
+    <!-- SQL DIFF 비교 뷰어 -->
+    <div id="diffContainer" class="diff-card" style="display:none;">
+      <div class="diff-toolbar">
+        <div class="diff-controls">
+          <select id="diffPairSelect" onchange="renderLiveDiff()">
+            <option value="orig_ai">원문 SQL ↔ AI 튜닝 SQL</option>
+            <option value="orig_corr">원문 SQL ↔ 보정 최종 SQL</option>
+            <option value="ai_corr">AI 튜닝 SQL ↔ 보정 최종 SQL</option>
+          </select>
+          <button id="btnSplitMode" class="secondary active" onclick="setDiffMode('split')">좌우 분할 (Split)</button>
+          <button id="btnUnifiedMode" class="secondary" onclick="setDiffMode('unified')">통합 보기 (Unified)</button>
+          <label class="inline-check">
+            <input type="checkbox" id="chkOnlyChanges" onchange="renderLiveDiff()" /> 변경 줄만
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="chkIgnoreSpace" onchange="renderLiveDiff()" /> 공백 무시
+          </label>
+        </div>
+        <div class="diff-stats">
+          <span id="diffStatsBadges"></span>
+          <button class="secondary" onclick="copyRightSql()">우측 SQL 복사</button>
+        </div>
+      </div>
+      <div id="diffHeaders" class="diff-headers">
+        <div id="diffLeftTitle">Before (원문 SQL)</div>
+        <div id="diffRightTitle">After (AI 튜닝 SQL)</div>
+      </div>
+      <div id="diffViewport" class="diff-scroll"></div>
+    </div>
+
+    <!-- 구조화된 튜닝 리포트 -->
+    <div id="tuneReportArea" style="margin-top:16px;"></div>
+
+    <hr style="margin:24px 0; border:none; border-top:1px solid #e2e8f0;" />
+
     <h3>튜닝 결과 보정 및 학습 등록</h3>
-    <label>보정된 최종 SQL</label>
-    <textarea id="correctedSql" rows="6"></textarea>
-    <label>보정 사유 (CBO 근거·인덱스 선택 이유 등)</label>
-    <input id="correctionReason" placeholder="예: 대량 배치 조인이므로 USE_HASH 힌트 적용 및 범위 조건으로 변경" />
-    <label>사내 공통 튜닝 규칙으로 추가 (선택)</label>
-    <input id="customRule" placeholder="예: 주문일시 컬럼은 절대 TO_CHAR로 가공하지 않고 BETWEEN 범위 조건 사용" />
-    <label><input type="checkbox" id="verifiedGolden" style="width:auto;" /> 실측 검증 완료 (골든 사례 지정)</label><br /><br />
+    <p class="muted" style="margin-top:0;">
+      아래 <strong>보정된 최종 SQL</strong>을 수정하면 비교 대상이 '보정 최종 SQL'일 때 위 SQL Diff 뷰어가 실시간으로 갱신됩니다.
+    </p>
+    <label for="correctedSql">보정된 최종 SQL</label>
+    <textarea id="correctedSql" rows="7" oninput="onCorrectedSqlInput()"></textarea>
+
+    <div class="grid-4">
+      <div>
+        <label for="beforeMs">튜닝 전 수행시간 (ms)</label>
+        <input id="beforeMs" type="number" step="0.1" placeholder="예: 4250" />
+      </div>
+      <div>
+        <label for="afterMs">튜닝 후 수행시간 (ms)</label>
+        <input id="afterMs" type="number" step="0.1" placeholder="예: 38" />
+      </div>
+      <div>
+        <label for="beforeGets">튜닝 전 Buffer Gets</label>
+        <input id="beforeGets" type="number" placeholder="예: 245000" />
+      </div>
+      <div>
+        <label for="afterGets">튜닝 후 Buffer Gets</label>
+        <input id="afterGets" type="number" placeholder="예: 180" />
+      </div>
+    </div>
+
+    <label for="correctionReason">보정 사유 (CBO 근거·인덱스 선택 이유 등)</label>
+    <input id="correctionReason" type="text" placeholder="예: 대량 배치 조인이므로 USE_HASH 힌트 적용 및 범위 조건으로 변경" />
+
+    <label for="customRule">사내 공통 튜닝 규칙으로 추가 (선택)</label>
+    <input id="customRule" type="text" placeholder="예: 주문일시 컬럼은 절대 TO_CHAR로 가공하지 않고 BETWEEN 범위 조건 사용" />
+
+    <label style="display:inline-flex;align-items:center;gap:6px;margin:8px 0 14px;cursor:pointer;">
+      <input type="checkbox" id="verifiedGolden" /> 실측 검증 완료 (골든 사례 지정)
+    </label><br />
+
     <button class="primary" onclick="saveFeedback()">보정 사례 저장 및 GitHub 동기화</button>
   </div>
 
   <!-- 2. 스키마 관리 -->
   <div id="schema" class="panel">
-    <label>Oracle DDL 붙여넣기 (CREATE TABLE / CREATE INDEX)</label>
+    <label for="ddlInput">Oracle DDL 붙여넣기 (CREATE TABLE / CREATE INDEX)</label>
     <textarea id="ddlInput" rows="10" placeholder="CREATE TABLE ORDERS (ORDER_ID NUMBER PRIMARY KEY, ORDER_DT DATE NOT NULL, CUST_ID NUMBER);"></textarea>
     <button class="primary" onclick="uploadDDL()">DDL 파싱 및 저장</button>
-    <pre id="schemaList">로딩 중...</pre>
+    <pre id="schemaList" class="code-block">로딩 중...</pre>
   </div>
 
   <!-- 3. 통계정보 관리 -->
   <div id="stats" class="panel">
-    <p style="margin-top:0;color:#475569;font-size:14px;">
+    <p class="muted" style="margin-top:0;">
       CSV(쉼표) 또는 SQL 툴 그리드 복사(탭 구분) 결과를 그대로 붙여넣으세요. 필요한 항목만 입력해도 기존 데이터에 안전하게 병합됩니다.
     </p>
-    <label>1) 테이블 통계 (USER_TABLES)</label>
+    <label for="tablesCsv">1) 테이블 통계 (USER_TABLES)</label>
     <textarea id="tablesCsv" rows="4" placeholder="TABLE_NAME,NUM_ROWS,BLOCKS,AVG_ROW_LEN,PARTITIONED,LAST_ANALYZED"></textarea>
 
-    <label>2) 컬럼 통계 - NDV · NULL · 히스토그램 (USER_TAB_COL_STATISTICS)</label>
+    <label for="columnsCsv">2) 컬럼 통계 - NDV · NULL · 히스토그램 (USER_TAB_COL_STATISTICS)</label>
     <textarea id="columnsCsv" rows="5" placeholder="TABLE_NAME,COLUMN_NAME,NUM_DISTINCT,NUM_NULLS,DENSITY,NUM_BUCKETS,HISTOGRAM,AVG_COL_LEN,LAST_ANALYZED"></textarea>
 
-    <label>3) 인덱스 통계 - BLEVEL · 클러스터링 팩터 (USER_INDEXES + USER_IND_COLUMNS)</label>
+    <label for="indexesCsv">3) 인덱스 통계 - BLEVEL · 클러스터링 팩터 (USER_INDEXES + USER_IND_COLUMNS)</label>
     <textarea id="indexesCsv" rows="5" placeholder="TABLE_NAME,INDEX_NAME,INDEX_TYPE,UNIQUENESS,BLEVEL,LEAF_BLOCKS,DISTINCT_KEYS,CLUSTERING_FACTOR,NUM_ROWS,INDEX_COLUMNS,LAST_ANALYZED"></textarea>
 
     <button class="primary" onclick="importStatsBundle()">통계정보 3종 일괄 병합 및 GitHub 동기화</button>
-    <pre id="statsList">로딩 중...</pre>
+    <pre id="statsList" class="code-block">로딩 중...</pre>
   </div>
 
   <!-- 4. 학습 사례 -->
   <div id="feedback" class="panel">
-    <button class="primary" onclick="loadFeedback()">새로고침</button>
-    <pre id="feedbackList">로딩 중...</pre>
+    <div class="btn-row" style="margin-bottom:14px;">
+      <button class="primary" onclick="loadFeedback()">새로고침</button>
+      <span id="feedbackSummary" class="muted"></span>
+    </div>
+    <div id="rulesListArea" style="margin-bottom:16px;"></div>
+    <div id="feedbackCardsArea">로딩 중...</div>
   </div>
 
   <script>
     let lastAiSql = "";
+    let lastIndexDdls = [];
+    let diffMode = "split";
+    let diffDebounceTimer = null;
 
+    // ------------------------------------------------------------------
+    // HTML Escape & Helpers
+    // ------------------------------------------------------------------
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function normalizeLine(line, ignoreSpace) {
+      if (!ignoreSpace) return line;
+      return line.replace(/\s+/g, " ").trim();
+    }
+
+    async function copyToClipboard(text, label) {
+      try {
+        await navigator.clipboard.writeText(text);
+        alert(`${label} 복사 완료`);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        alert(`${label} 복사 완료`);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Pure JS LCS Diff Engine (Line + Inline Token Level)
+    // ------------------------------------------------------------------
+    function computeLcsOps(a, b, eqFn) {
+      const m = a.length;
+      const n = b.length;
+      if (m * n > 250000) {
+        const ops = [];
+        const maxLen = Math.max(m, n);
+        for (let i = 0; i < maxLen; i++) {
+          if (i < m && i < n && eqFn(a[i], b[i])) {
+            ops.push({ type: "eq", a: a[i], b: b[i], aIdx: i + 1, bIdx: i + 1 });
+          } else {
+            if (i < m) ops.push({ type: "del", a: a[i], aIdx: i + 1 });
+            if (i < n) ops.push({ type: "add", b: b[i], bIdx: i + 1 });
+          }
+        }
+        return ops;
+      }
+
+      const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+      for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+          if (eqFn(a[i], b[j])) {
+            dp[i][j] = dp[i + 1][j + 1] + 1;
+          } else {
+            dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+          }
+        }
+      }
+
+      const ops = [];
+      let i = 0, j = 0;
+      while (i < m && j < n) {
+        if (eqFn(a[i], b[j])) {
+          ops.push({ type: "eq", a: a[i], b: b[j], aIdx: i + 1, bIdx: j + 1 });
+          i++; j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+          ops.push({ type: "del", a: a[i], aIdx: i + 1 });
+          i++;
+        } else {
+          ops.push({ type: "add", b: b[j], bIdx: j + 1 });
+          j++;
+        }
+      }
+      while (i < m) { ops.push({ type: "del", a: a[i], aIdx: i + 1 }); i++; }
+      while (j < n) { ops.push({ type: "add", b: b[j], bIdx: j + 1 }); j++; }
+      return ops;
+    }
+
+    function tokenizeSqlLine(line) {
+      return line.match(/[A-Za-z0-9_$#]+|\s+|[^\sA-Za-z0-9_$#]/g) || [];
+    }
+
+    function highlightInlineDiff(oldLine, newLine) {
+      const aTok = tokenizeSqlLine(oldLine);
+      const bTok = tokenizeSqlLine(newLine);
+      const ops = computeLcsOps(aTok, bTok, (x, y) => x === y);
+      let leftHtml = "";
+      let rightHtml = "";
+
+      for (const op of ops) {
+        if (op.type === "eq") {
+          const esc = escapeHtml(op.a);
+          leftHtml += esc;
+          rightHtml += esc;
+        } else if (op.type === "del") {
+          leftHtml += `<mark class="tok-del">${escapeHtml(op.a)}</mark>`;
+        } else if (op.type === "add") {
+          rightHtml += `<mark class="tok-add">${escapeHtml(op.b)}</mark>`;
+        }
+      }
+      return { leftHtml, rightHtml };
+    }
+
+    function buildAlignedRows(beforeText, afterText, ignoreSpace) {
+      const aLines = beforeText === "" ? [] : beforeText.replace(/\r\n/g, "\n").split("\n");
+      const bLines = afterText === "" ? [] : afterText.replace(/\r\n/g, "\n").split("\n");
+      const rawOps = computeLcsOps(
+        aLines,
+        bLines,
+        (x, y) => normalizeLine(x, ignoreSpace) === normalizeLine(y, ignoreSpace)
+      );
+
+      const rows = [];
+      const stats = { added: 0, deleted: 0, modified: 0, equal: 0 };
+      let idx = 0;
+
+      while (idx < rawOps.length) {
+        if (rawOps[idx].type === "eq") {
+          const op = rawOps[idx];
+          rows.push({
+            kind: "eq",
+            leftNum: op.aIdx,
+            rightNum: op.bIdx,
+            leftHtml: escapeHtml(op.a),
+            rightHtml: escapeHtml(op.b),
+          });
+          stats.equal++;
+          idx++;
+          continue;
+        }
+
+        const dels = [];
+        const adds = [];
+        while (idx < rawOps.length && rawOps[idx].type !== "eq") {
+          if (rawOps[idx].type === "del") dels.push(rawOps[idx]);
+          else adds.push(rawOps[idx]);
+          idx++;
+        }
+
+        const pairCount = Math.max(dels.length, adds.length);
+        for (let k = 0; k < pairCount; k++) {
+          const d = dels[k];
+          const a = adds[k];
+          if (d && a) {
+            const hl = highlightInlineDiff(d.a, a.b);
+            rows.push({
+              kind: "mod",
+              leftNum: d.aIdx,
+              rightNum: a.bIdx,
+              leftHtml: hl.leftHtml,
+              rightHtml: hl.rightHtml,
+            });
+            stats.modified++;
+          } else if (d) {
+            rows.push({
+              kind: "del",
+              leftNum: d.aIdx,
+              rightNum: "",
+              leftHtml: escapeHtml(d.a),
+              rightHtml: "",
+            });
+            stats.deleted++;
+          } else if (a) {
+            rows.push({
+              kind: "add",
+              leftNum: "",
+              rightNum: a.bIdx,
+              leftHtml: "",
+              rightHtml: escapeHtml(a.b),
+            });
+            stats.added++;
+          }
+        }
+      }
+      return { rows, stats };
+    }
+
+    function renderDiffHtml(beforeText, afterText, mode, onlyChanges, ignoreSpace) {
+      const { rows, stats } = buildAlignedRows(beforeText, afterText, ignoreSpace);
+      const filtered = onlyChanges ? rows.filter(r => r.kind !== "eq") : rows;
+
+      if (filtered.length === 0) {
+        return {
+          stats,
+          html: `<div class="empty-msg">${onlyChanges ? "변경된 SQL 라인이 없습니다." : "비교할 SQL 내용이 비어 있습니다."}</div>`,
+        };
+      }
+
+      if (mode === "split") {
+        let trs = "";
+        for (const r of filtered) {
+          const lLnCls = r.kind === "del" || r.kind === "mod" ? "ln ln-del" : "ln";
+          const rLnCls = r.kind === "add" || r.kind === "mod" ? "ln ln-add split-divider" : "ln split-divider";
+          const lCodeCls = r.kind === "del" || r.kind === "mod" ? "code-del" : (r.kind === "add" ? "code-empty" : "");
+          const rCodeCls = r.kind === "add" || r.kind === "mod" ? "code-add" : (r.kind === "del" ? "code-empty" : "");
+          trs += `
+            <tr>
+              <td class="${lLnCls}">${r.leftNum}</td>
+              <td class="${lCodeCls}">${r.leftHtml || "&nbsp;"}</td>
+              <td class="${rLnCls}">${r.rightNum}</td>
+              <td class="${rCodeCls}">${r.rightHtml || "&nbsp;"}</td>
+            </tr>`;
+        }
+        return {
+          stats,
+          html: `
+            <table class="diff-table">
+              <colgroup>
+                <col style="width:44px;" />
+                <col style="width:calc(50% - 44px);" />
+                <col style="width:44px;" />
+                <col style="width:calc(50% - 44px);" />
+              </colgroup>
+              <tbody>${trs}</tbody>
+            </table>`,
+        };
+      } else {
+        let trs = "";
+        for (const r of filtered) {
+          if (r.kind === "eq") {
+            trs += `<tr><td class="ln">${r.leftNum}</td><td class="ln">${r.rightNum}</td><td class="sign"> </td><td class="code">${r.leftHtml || "&nbsp;"}</td></tr>`;
+          } else if (r.kind === "del") {
+            trs += `<tr class="row-del"><td class="ln ln-del">${r.leftNum}</td><td class="ln"></td><td class="sign code-del">-</td><td class="code">${r.leftHtml || "&nbsp;"}</td></tr>`;
+          } else if (r.kind === "add") {
+            trs += `<tr class="row-add"><td class="ln"></td><td class="ln ln-add">${r.rightNum}</td><td class="sign code-add">+</td><td class="code">${r.rightHtml || "&nbsp;"}</td></tr>`;
+          } else if (r.kind === "mod") {
+            trs += `<tr class="row-del"><td class="ln ln-del">${r.leftNum}</td><td class="ln"></td><td class="sign code-del">-</td><td class="code">${r.leftHtml || "&nbsp;"}</td></tr>`;
+            trs += `<tr class="row-add"><td class="ln"></td><td class="ln ln-add">${r.rightNum}</td><td class="sign code-add">+</td><td class="code">${r.rightHtml || "&nbsp;"}</td></tr>`;
+          }
+        }
+        return {
+          stats,
+          html: `
+            <table class="diff-table">
+              <colgroup>
+                <col style="width:44px;" />
+                <col style="width:44px;" />
+                <col style="width:24px;" />
+                <col />
+              </colgroup>
+              <tbody>${trs}</tbody>
+            </table>`,
+        };
+      }
+    }
+
+    function getSelectedDiffPair() {
+      const pair = document.getElementById("diffPairSelect").value;
+      const orig = document.getElementById("sqlInput").value;
+      const corr = document.getElementById("correctedSql").value;
+      if (pair === "orig_ai") {
+        return { left: orig, right: lastAiSql || corr, leftTitle: "Before (원문 SQL)", rightTitle: "After (AI 튜닝 SQL)" };
+      }
+      if (pair === "orig_corr") {
+        return { left: orig, right: corr, leftTitle: "Before (원문 SQL)", rightTitle: "After (보정 최종 SQL)" };
+      }
+      return { left: lastAiSql, right: corr, leftTitle: "Before (AI 튜닝 SQL)", rightTitle: "After (보정 최종 SQL)" };
+    }
+
+    function compareOrigAndCorrected() {
+      document.getElementById("diffPairSelect").value = "orig_corr";
+      renderLiveDiff();
+    }
+
+    function setDiffMode(mode) {
+      diffMode = mode;
+      document.getElementById("btnSplitMode").classList.toggle("active", mode === "split");
+      document.getElementById("btnUnifiedMode").classList.toggle("active", mode === "unified");
+      renderLiveDiff();
+    }
+
+    function renderLiveDiff() {
+      const container = document.getElementById("diffContainer");
+      const { left, right, leftTitle, rightTitle } = getSelectedDiffPair();
+      if (!left.trim() && !right.trim()) {
+        container.style.display = "none";
+        return;
+      }
+
+      container.style.display = "block";
+      const headers = document.getElementById("diffHeaders");
+      headers.style.display = diffMode === "split" ? "grid" : "none";
+      document.getElementById("diffLeftTitle").textContent = leftTitle;
+      document.getElementById("diffRightTitle").textContent = rightTitle;
+
+      const onlyChanges = document.getElementById("chkOnlyChanges").checked;
+      const ignoreSpace = document.getElementById("chkIgnoreSpace").checked;
+      const { stats, html } = renderDiffHtml(left, right, diffMode, onlyChanges, ignoreSpace);
+
+      document.getElementById("diffStatsBadges").innerHTML = `
+        <span class="badge add">+추가 ${stats.added}</span>
+        <span class="badge del">-삭제 ${stats.deleted}</span>
+        <span class="badge mod">~변경 ${stats.modified}</span>
+        <span class="badge eq">=동일 ${stats.equal}</span>
+      `;
+      document.getElementById("diffViewport").innerHTML = html;
+    }
+
+    function onCorrectedSqlInput() {
+      clearTimeout(diffDebounceTimer);
+      diffDebounceTimer = setTimeout(() => {
+        const pair = document.getElementById("diffPairSelect").value;
+        if (pair === "orig_corr" || pair === "ai_corr") {
+          renderLiveDiff();
+        }
+      }, 180);
+    }
+
+    function copyRightSql() {
+      const { right } = getSelectedDiffPair();
+      if (!right) return;
+      copyToClipboard(right, "우측 SQL");
+    }
+
+    function copyIndexDdl(idx) {
+      const ddl = lastIndexDdls[idx];
+      if (!ddl) return;
+      copyToClipboard(ddl, `인덱스 DDL #${idx + 1}`);
+    }
+
+    // ------------------------------------------------------------------
+    // Oracle DBMS_XPLAN 병목 강조 미리보기
+    // ------------------------------------------------------------------
+    function renderXplanPreview(planText) {
+      const box = document.getElementById("xplanPreview");
+      if (!planText || !planText.trim()) {
+        box.style.display = "none";
+        return;
+      }
+      const highPatterns = /\b(TABLE ACCESS FULL|MERGE JOIN CARTESIAN|INDEX FULL SCAN|PARTITION ALL)\b/i;
+      const midPatterns = /\b(SORT ORDER BY|SORT GROUP BY|HASH JOIN|INDEX SKIP SCAN|FILTER|VIEW|NESTED LOOPS)\b/i;
+
+      let highCount = 0;
+      let midCount = 0;
+      const linesHtml = planText.replace(/\r\n/g, "\n").split("\n").map(line => {
+        let cls = "";
+        if (highPatterns.test(line)) { cls = "sev-high"; highCount++; }
+        else if (midPatterns.test(line)) { cls = "sev-mid"; midCount++; }
+        return `<div class="xplan-line ${cls}">${escapeHtml(line) || " "}</div>`;
+      }).join("");
+
+      box.style.display = "block";
+      box.innerHTML = `
+        <div class="xplan-header">
+          <span>DBMS_XPLAN 병목 하이라이트</span>
+          <span>고위험(Full Scan/Cartesian): ${highCount}건 · 주의(Sort/Hash/Skip): ${midCount}건</span>
+        </div>
+        <div class="xplan-body">${linesHtml}</div>
+      `;
+    }
+
+    document.getElementById("planInput").addEventListener("input", (e) => {
+      renderXplanPreview(e.target.value);
+    });
+
+    // ------------------------------------------------------------------
+    // Tab Navigation & API Calls
+    // ------------------------------------------------------------------
     function showTab(id, btn) {
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
-      document.getElementById(id).classList.add('active');
-      btn.classList.add('active');
-      if (id === 'schema') loadSchemas();
-      if (id === 'stats') loadStats();
-      if (id === 'feedback') loadFeedback();
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("active"));
+      document.getElementById(id).classList.add("active");
+      btn.classList.add("active");
+      if (id === "schema") loadSchemas();
+      if (id === "stats") loadStats();
+      if (id === "feedback") loadFeedback();
+    }
+
+    function loadSampleSql() {
+      document.getElementById("sqlInput").value = [
+        "SELECT *",
+        "  FROM ORDERS O",
+        "  JOIN CUSTOMERS C ON O.CUST_ID = C.CUST_ID",
+        " WHERE TO_CHAR(O.ORDER_DT, 'YYYYMM') = :P_YM",
+        "   AND O.STATUS_CD NOT IN (SELECT CODE FROM EXCLUDE_CODES)",
+        " ORDER BY O.ORDER_DT DESC"
+      ].join("\n");
+      document.getElementById("planInput").value = [
+        "--------------------------------------------------------------------------------",
+        "| Id  | Operation                    | Name      | Rows  | Bytes | Cost (%CPU) |",
+        "--------------------------------------------------------------------------------",
+        "|   0 | SELECT STATEMENT             |           | 85000 |   12M |  98420  (2) |",
+        "|   1 |  SORT ORDER BY               |           | 85000 |   12M |  98420  (2) |",
+        "|*  2 |   HASH JOIN RIGHT ANTI       |           | 85000 |   12M |  94110  (2) |",
+        "|   3 |    TABLE ACCESS FULL         | ORDERS    | 1500K |  180M |  89200  (1) |",
+        "--------------------------------------------------------------------------------"
+      ].join("\n");
+      renderXplanPreview(document.getElementById("planInput").value);
     }
 
     async function runTune() {
-      const out = document.getElementById('tuneOutput');
-      out.innerHTML = '튜닝 분석 중...';
-      const res = await fetch('/api/tune', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sql: document.getElementById('sqlInput').value,
-          execution_plan: document.getElementById('planInput').value,
-          bind_samples: document.getElementById('bindInput').value
-        })
-      });
-      const data = await res.json();
-      const tr = data.tuning_result || {};
-      lastAiSql = tr.tuned_sql || "";
-      document.getElementById('correctedSql').value = lastAiSql;
-      out.innerHTML = `
-        <div>매칭 스키마: ${(data.matched_tables || []).map(t => `<span class="badge">${t}</span>`).join('') || '없음'}
-             참조 학습 사례: ${(data.similar_cases_used || []).join(', ') || '없음'}</div>
-        <h4>제안 SQL</h4><pre>${lastAiSql}</pre>
-        <h4>분석 리포트</h4><pre>${JSON.stringify(tr, null, 2)}</pre>`;
+      const btn = document.getElementById("btnRunTune");
+      const reportArea = document.getElementById("tuneReportArea");
+      const sql = document.getElementById("sqlInput").value;
+      const plan = document.getElementById("planInput").value;
+      const binds = document.getElementById("bindInput").value;
+
+      if (sql.trim().length < 5) {
+        alert("원문 Oracle SQL을 5자 이상 입력하세요.");
+        return;
+      }
+
+      renderXplanPreview(plan);
+      btn.disabled = true;
+      btn.textContent = "튜닝 분석 중...";
+      reportArea.innerHTML = `<div class="info-box">Oracle CBO 메타데이터 및 과거 학습 사례를 결합해 분석 중입니다...</div>`;
+
+      try {
+        const res = await fetch("/api/tune", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sql, execution_plan: plan, bind_samples: binds })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          reportArea.innerHTML = `<div class="info-box" style="border-color:#fca5a5;">오류: ${escapeHtml(data.detail || JSON.stringify(data))}</div>`;
+          return;
+        }
+
+        const tr = data.tuning_result || {};
+        lastAiSql = tr.tuned_sql || "";
+        lastIndexDdls = tr.index_recommendations || [];
+        document.getElementById("correctedSql").value = lastAiSql;
+        document.getElementById("diffPairSelect").value = "orig_ai";
+        renderLiveDiff();
+
+        const renderList = (items, emptyText) =>
+          (items && items.length)
+            ? `<ul>${items.map(i => `<li>${escapeHtml(i)}</li>`).join("")}</ul>`
+            : `<span class="muted">${emptyText}</span>`;
+
+        const idxHtml = lastIndexDdls.length
+          ? lastIndexDdls.map((ddl, i) => `
+              <div style="margin-bottom:8px;">
+                <pre class="code-block" style="margin:0 0 4px;">${escapeHtml(ddl)}</pre>
+                <button class="secondary" onclick="copyIndexDdl(${i})">DDL 복사</button>
+              </div>`).join("")
+          : `<span class="muted">신규 인덱스 제안 없음</span>`;
+
+        reportArea.innerHTML = `
+          <div style="margin-bottom:10px;">
+            <strong>매칭 스키마:</strong>
+            ${(data.matched_tables || []).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("") || '<span class="muted">없음</span>'}
+            <strong style="margin-left:10px;">참조 학습 사례:</strong>
+            ${(data.similar_cases_used || []).map(c => `<span class="badge gold">${escapeHtml(c)}</span>`).join("") || '<span class="muted">없음</span>'}
+          </div>
+          <div class="report-grid">
+            <div class="info-box">
+              <h4>탐지된 병목 원인</h4>
+              ${renderList(tr.bottlenecks, "특이 병목 없음")}
+            </div>
+            <div class="info-box">
+              <h4>주요 수정 포인트 (CBO 근거)</h4>
+              ${renderList(tr.changes_summary, "수정 요약 없음")}
+            </div>
+            <div class="info-box">
+              <h4>인덱스 신설 / 조정 제안</h4>
+              ${idxHtml}
+            </div>
+            <div class="info-box">
+              <h4>Oracle 힌트 및 예상 개선 효과</h4>
+              ${renderList(tr.oracle_hints, "적용 힌트 없음")}
+              <p style="margin:10px 0 0;font-size:13px;"><strong>예상 효과:</strong> ${escapeHtml(tr.expected_improvement || "-")}</p>
+            </div>
+          </div>
+          <details style="margin-top:12px;">
+            <summary class="muted" style="cursor:pointer;">원본 JSON 응답 보기</summary>
+            <pre class="code-block">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+          </details>
+        `;
+      } catch (err) {
+        reportArea.innerHTML = `<div class="info-box" style="border-color:#fca5a5;">네트워크 오류: ${escapeHtml(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "자동 튜닝 실행";
+      }
     }
 
     async function saveFeedback() {
-      const res = await fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const toNumOrNull = (id, isFloat) => {
+        const v = document.getElementById(id).value.trim();
+        if (!v) return null;
+        return isFloat ? parseFloat(v) : parseInt(v, 10);
+      };
+
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          original_sql: document.getElementById('sqlInput').value,
+          original_sql: document.getElementById("sqlInput").value,
           ai_tuned_sql: lastAiSql,
-          corrected_sql: document.getElementById('correctedSql').value,
-          correction_reason: document.getElementById('correctionReason').value,
-          verified_golden: document.getElementById('verifiedGolden').checked,
-          add_as_rule: document.getElementById('customRule').value
-        })
-      });
-      alert('저장 완료: ' + JSON.stringify(await res.json()));
-    }
-
-    async function uploadDDL() {
-      const res = await fetch('/api/schemas/ddl', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ddl: document.getElementById('ddlInput').value })
-      });
-      alert(JSON.stringify(await res.json()));
-      loadSchemas();
-    }
-
-    async function importStatsBundle() {
-      const res = await fetch('/api/stats/import-bundle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tables_csv: document.getElementById('tablesCsv').value,
-          columns_csv: document.getElementById('columnsCsv').value,
-          indexes_csv: document.getElementById('indexesCsv').value
+          corrected_sql: document.getElementById("correctedSql").value,
+          correction_reason: document.getElementById("correctionReason").value,
+          before_ms: toNumOrNull("beforeMs", true),
+          after_ms: toNumOrNull("afterMs", true),
+          before_buffer_gets: toNumOrNull("beforeGets", false),
+          after_buffer_gets: toNumOrNull("afterGets", false),
+          verified_golden: document.getElementById("verifiedGolden").checked,
+          add_as_rule: document.getElementById("customRule").value
         })
       });
       const data = await res.json();
       if (!res.ok) {
-        alert('오류: ' + (data.detail || JSON.stringify(data)));
+        alert("저장 오류: " + (data.detail || JSON.stringify(data)));
+        return;
+      }
+      alert(`보정 사례(${data.case.id}) 저장 완료 | GitHub 동기화: ${data.sync.synced_github ? "성공" : "로컬만 저장"}`);
+    }
+
+    async function uploadDDL() {
+      const res = await fetch("/api/schemas/ddl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ddl: document.getElementById("ddlInput").value })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert("오류: " + (data.detail || JSON.stringify(data)));
+        return;
+      }
+      alert(`스키마 반영 완료: ${(data.upserted || []).join(", ")}`);
+      loadSchemas();
+    }
+
+    async function importStatsBundle() {
+      const res = await fetch("/api/stats/import-bundle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tables_csv: document.getElementById("tablesCsv").value,
+          columns_csv: document.getElementById("columnsCsv").value,
+          indexes_csv: document.getElementById("indexesCsv").value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert("오류: " + (data.detail || JSON.stringify(data)));
         return;
       }
       alert(
@@ -173,17 +1053,79 @@
     }
 
     async function loadSchemas() {
-      const data = await (await fetch('/api/schemas')).json();
-      document.getElementById('schemaList').textContent = JSON.stringify(data, null, 2);
+      const data = await (await fetch("/api/schemas")).json();
+      document.getElementById("schemaList").textContent = JSON.stringify(data, null, 2);
     }
+
     async function loadStats() {
-      const data = await (await fetch('/api/stats')).json();
-      document.getElementById('statsList').textContent = JSON.stringify(data, null, 2);
+      const data = await (await fetch("/api/stats")).json();
+      document.getElementById("statsList").textContent = JSON.stringify(data, null, 2);
     }
+
     async function loadFeedback() {
-      const data = await (await fetch('/api/feedback')).json();
-      document.getElementById('feedbackList').textContent = JSON.stringify(data, null, 2);
+      const data = await (await fetch("/api/feedback")).json();
+      const cases = data.cases || [];
+      const rules = data.rules || [];
+      document.getElementById("feedbackSummary").textContent = `누적 보정 사례 ${cases.length}건 · 사내 규칙 ${rules.length}건`;
+
+      const rulesArea = document.getElementById("rulesListArea");
+      rulesArea.innerHTML = rules.length
+        ? `<div class="info-box"><h4>적용 중인 사내 튜닝 규칙 (${rules.length})</h4><ul>${rules.map(r => `<li><strong>[${escapeHtml(r.id)}]</strong> ${escapeHtml(r.rule)}</li>`).join("")}</ul></div>`
+        : "";
+
+      const cardsArea = document.getElementById("feedbackCardsArea");
+      if (!cases.length) {
+        cardsArea.innerHTML = `<div class="empty-msg">아직 저장된 보정 학습 사례가 없습니다.</div>`;
+        return;
+      }
+
+      cardsArea.innerHTML = cases.map((c, idx) => {
+        const m = c.metrics || {};
+        const metricBadges = [];
+        if (m.before_ms != null && m.after_ms != null) metricBadges.push(`수행시간: ${m.before_ms}ms → ${m.after_ms}ms`);
+        if (m.before_buffer_gets != null && m.after_buffer_gets != null) metricBadges.push(`Buffer Gets: ${m.before_buffer_gets} → ${m.after_buffer_gets}`);
+        const diffRes = renderDiffHtml(c.original_sql || "", c.corrected_sql || "", "split", false, false);
+
+        return `
+          <div class="case-card">
+            <div class="case-head">
+              <div>
+                <strong>${escapeHtml(c.id)}</strong>
+                ${c.verified_golden ? '<span class="badge gold">GOLDEN</span>' : ''}
+                ${(c.tables || []).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("")}
+                ${(c.tags || []).map(tag => `<span class="badge eq">${escapeHtml(tag)}</span>`).join("")}
+              </div>
+              <span class="muted">${escapeHtml((c.created_at || "").slice(0, 19).replace("T", " "))}</span>
+            </div>
+            <p style="margin:4px 0 8px;font-size:13px;"><strong>보정 사유:</strong> ${escapeHtml(c.correction_reason || "-")}</p>
+            ${metricBadges.length ? `<p class="muted" style="margin:0 0 8px;">실측 성능: ${escapeHtml(metricBadges.join(" | "))}</p>` : ""}
+            <details ${idx === 0 ? "open" : ""}>
+              <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#2563eb;">
+                원문 ↔ 보정 SQL Diff 보기 (+${diffRes.stats.added} / -${diffRes.stats.deleted} / ~${diffRes.stats.modified})
+              </summary>
+              <div class="diff-card" style="margin-top:8px;">
+                <div class="diff-headers"><div>원문 SQL</div><div>보정 최종 SQL</div></div>
+                <div class="diff-scroll" style="max-height:300px;">${diffRes.html}</div>
+              </div>
+            </details>
+          </div>
+        `;
+      }).join("");
     }
+
+    async function checkHealth() {
+      const badge = document.getElementById("healthBadge");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        badge.classList.add("ok");
+        badge.textContent = `정상 (${data.github_sync_enabled ? "GitHub 동기화 ON" : "로컬 모드"})`;
+      } catch {
+        badge.textContent = "서버 연결 대기 중";
+      }
+    }
+
+    checkHealth();
   </script>
 </body>
 </html>

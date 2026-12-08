@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Oracle Query Tuning System</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs button { padding: 10px 16px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; border-radius: 6px; font-weight: 600; }
+    .tabs button.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+    .panel { display: none; background: #fff; padding: 20px; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .panel.active { display: block; }
+    textarea, input { width: 100%; box-sizing: border-box; padding: 10px; margin: 6px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: monospace; }
+    button.primary { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .badge { display: inline-block; padding: 2px 8px; background: #dbeafe; color: #1d4ed8; border-radius: 999px; font-size: 12px; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <h2>Oracle 쿼리 자동 튜닝 &amp; 학습 시스템</h2>
+  <div class="tabs">
+    <button class="active" onclick="showTab('tune', this)">1. 자동 튜닝 &amp; 보정</button>
+    <button onclick="showTab('schema', this)">2. 스키마 관리 (DDL)</button>
+    <button onclick="showTab('stats', this)">3. 통계정보 관리 (CSV)</button>
+    <button onclick="showTab('feedback', this)">4. 학습 사례 조회</button>
+  </div>
+
+  <!-- 1. 자동 튜닝 & 보정 -->
+  <div id="tune" class="panel active">
+    <label>원문 Oracle SQL</label>
+    <textarea id="sqlInput" rows="7" placeholder="SELECT * FROM ORDERS WHERE TO_CHAR(ORDER_DT, 'YYYYMM') = '202612'"></textarea>
+    <div class="grid">
+      <div>
+        <label>실행계획 (선택 - DBMS_XPLAN 출력)</label>
+        <textarea id="planInput" rows="4"></textarea>
+      </div>
+      <div>
+        <label>바인드 변수 예시 (선택)</label>
+        <textarea id="bindInput" rows="4" placeholder=":P_YM = '202612'"></textarea>
+      </div>
+    </div>
+    <button class="primary" onclick="runTune()">자동 튜닝 실행</button>
+    <div id="tuneOutput" style="margin-top:16px;"></div>
+
+    <hr style="margin:24px 0;" />
+    <h3>튜닝 결과 보정 및 학습 등록</h3>
+    <label>보정된 최종 SQL</label>
+    <textarea id="correctedSql" rows="6"></textarea>
+    <label>보정 사유 (CBO 근거·인덱스 선택 이유 등)</label>
+    <input id="correctionReason" placeholder="예: 대량 배치 조인이므로 USE_HASH 힌트 적용 및 범위 조건으로 변경" />
+    <label>사내 공통 튜닝 규칙으로 추가 (선택)</label>
+    <input id="customRule" placeholder="예: 주문일시 컬럼은 절대 TO_CHAR로 가공하지 않고 BETWEEN 범위 조건 사용" />
+    <label><input type="checkbox" id="verifiedGolden" style="width:auto;" /> 실측 검증 완료 (골든 사례 지정)</label><br /><br />
+    <button class="primary" onclick="saveFeedback()">보정 사례 저장 및 GitHub 동기화</button>
+  </div>
+
+  <!-- 2. 스키마 관리 -->
+  <div id="schema" class="panel">
+    <label>Oracle DDL 붙여넣기 (CREATE TABLE / CREATE INDEX)</label>
+    <textarea id="ddlInput" rows="10" placeholder="CREATE TABLE ORDERS (ORDER_ID NUMBER PRIMARY KEY, ORDER_DT DATE NOT NULL, CUST_ID NUMBER);"></textarea>
+    <button class="primary" onclick="uploadDDL()">DDL 파싱 및 저장</button>
+    <pre id="schemaList">로딩 중...</pre>
+  </div>
+
+  <!-- 3. 통계정보 관리 -->
+  <div id="stats" class="panel">
+    <p style="margin-top:0;color:#475569;font-size:14px;">
+      CSV(쉼표) 또는 SQL 툴 그리드 복사(탭 구분) 결과를 그대로 붙여넣으세요. 필요한 항목만 입력해도 기존 데이터에 안전하게 병합됩니다.
+    </p>
+    <label>1) 테이블 통계 (USER_TABLES)</label>
+    <textarea id="tablesCsv" rows="4" placeholder="TABLE_NAME,NUM_ROWS,BLOCKS,AVG_ROW_LEN,PARTITIONED,LAST_ANALYZED"></textarea>
+
+    <label>2) 컬럼 통계 - NDV · NULL · 히스토그램 (USER_TAB_COL_STATISTICS)</label>
+    <textarea id="columnsCsv" rows="5" placeholder="TABLE_NAME,COLUMN_NAME,NUM_DISTINCT,NUM_NULLS,DENSITY,NUM_BUCKETS,HISTOGRAM,AVG_COL_LEN,LAST_ANALYZED"></textarea>
+
+    <label>3) 인덱스 통계 - BLEVEL · 클러스터링 팩터 (USER_INDEXES + USER_IND_COLUMNS)</label>
+    <textarea id="indexesCsv" rows="5" placeholder="TABLE_NAME,INDEX_NAME,INDEX_TYPE,UNIQUENESS,BLEVEL,LEAF_BLOCKS,DISTINCT_KEYS,CLUSTERING_FACTOR,NUM_ROWS,INDEX_COLUMNS,LAST_ANALYZED"></textarea>
+
+    <button class="primary" onclick="importStatsBundle()">통계정보 3종 일괄 병합 및 GitHub 동기화</button>
+    <pre id="statsList">로딩 중...</pre>
+  </div>
+
+  <!-- 4. 학습 사례 -->
+  <div id="feedback" class="panel">
+    <button class="primary" onclick="loadFeedback()">새로고침</button>
+    <pre id="feedbackList">로딩 중...</pre>
+  </div>
+
+  <script>
+    let lastAiSql = "";
+
+    function showTab(id, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      btn.classList.add('active');
+      if (id === 'schema') loadSchemas();
+      if (id === 'stats') loadStats();
+      if (id === 'feedback') loadFeedback();
+    }
+
+    async function runTune() {
+      const out = document.getElementById('tuneOutput');
+      out.innerHTML = '튜닝 분석 중...';
+      const res = await fetch('/api/tune', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sql: document.getElementById('sqlInput').value,
+          execution_plan: document.getElementById('planInput').value,
+          bind_samples: document.getElementById('bindInput').value
+        })
+      });
+      const data = await res.json();
+      const tr = data.tuning_result || {};
+      lastAiSql = tr.tuned_sql || "";
+      document.getElementById('correctedSql').value = lastAiSql;
+      out.innerHTML = `
+        <div>매칭 스키마: ${(data.matched_tables || []).map(t => `<span class="badge">${t}</span>`).join('') || '없음'}
+             참조 학습 사례: ${(data.similar_cases_used || []).join(', ') || '없음'}</div>
+        <h4>제안 SQL</h4><pre>${lastAiSql}</pre>
+        <h4>분석 리포트</h4><pre>${JSON.stringify(tr, null, 2)}</pre>`;
+    }
+
+    async function saveFeedback() {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          original_sql: document.getElementById('sqlInput').value,
+          ai_tuned_sql: lastAiSql,
+          corrected_sql: document.getElementById('correctedSql').value,
+          correction_reason: document.getElementById('correctionReason').value,
+          verified_golden: document.getElementById('verifiedGolden').checked,
+          add_as_rule: document.getElementById('customRule').value
+        })
+      });
+      alert('저장 완료: ' + JSON.stringify(await res.json()));
+    }
+
+    async function uploadDDL() {
+      const res = await fetch('/api/schemas/ddl', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ddl: document.getElementById('ddlInput').value })
+      });
+      alert(JSON.stringify(await res.json()));
+      loadSchemas();
+    }
+
+    async function importStatsBundle() {
+      const res = await fetch('/api/stats/import-bundle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tables_csv: document.getElementById('tablesCsv').value,
+          columns_csv: document.getElementById('columnsCsv').value,
+          indexes_csv: document.getElementById('indexesCsv').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert('오류: ' + (data.detail || JSON.stringify(data)));
+        return;
+      }
+      alert(
+        `병합 완료 (대상 테이블 ${data.tables_touched.length}개 | ` +
+        `테이블:${data.counts.table}, 컬럼:${data.counts.column}, 인덱스:${data.counts.index})`
+      );
+      loadStats();
+    }
+
+    async function loadSchemas() {
+      const data = await (await fetch('/api/schemas')).json();
+      document.getElementById('schemaList').textContent = JSON.stringify(data, null, 2);
+    }
+    async function loadStats() {
+      const data = await (await fetch('/api/stats')).json();
+      document.getElementById('statsList').textContent = JSON.stringify(data, null, 2);
+    }
+    async function loadFeedback() {
+      const data = await (await fetch('/api/feedback')).json();
+      document.getElementById('feedbackList').textContent = JSON.stringify(data, null, 2);
+    }
+  </script>
+</body>
+</html>

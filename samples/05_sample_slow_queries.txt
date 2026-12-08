@@ -1,0 +1,96 @@
+================================================================================
+Oracle Query Tuning System 기능 점검용 테스트 시나리오 & 샘플 쿼리 모음
+================================================================================
+
+[시나리오 1] 인덱스 컬럼 가공(TO_CHAR) + SELECT * + NOT IN 안티패턴
+--------------------------------------------------------------------------------
+1) 원문 Oracle SQL (웹 UI [1. 자동 튜닝 & SQL Diff] 입력란에 복사):
+
+SELECT *
+  FROM ORDERS O
+  JOIN CUSTOMERS C ON O.CUST_ID = C.CUST_ID
+ WHERE TO_CHAR(O.ORDER_DT, 'YYYYMM') = :P_YM
+   AND O.STATUS_CD NOT IN (SELECT CODE FROM EXCLUDE_CODES WHERE USE_YN = 'Y')
+ ORDER BY O.ORDER_DT DESC
+
+2) 실행계획 (DBMS_XPLAN 입력란에 복사 - 고위험/주의 오퍼레이션 하이라이트 확인용):
+
+-------------------------------------------------------------------------------------
+| Id  | Operation                    | Name          | Rows  | Bytes | Cost (%CPU)  |
+-------------------------------------------------------------------------------------
+|   0 | SELECT STATEMENT             |               | 85000 |    17M|  98420   (2) |
+|   1 |  SORT ORDER BY               |               | 85000 |    17M|  98420   (2) |
+|*  2 |   HASH JOIN RIGHT ANTI       |               | 85000 |    17M|  94110   (2) |
+|   3 |    TABLE ACCESS FULL         | EXCLUDE_CODES |    12 |   120 |      3   (0) |
+|*  4 |    HASH JOIN                 |               | 92000 |    18M|  94105   (2) |
+|   5 |     TABLE ACCESS FULL        | CUSTOMERS     |  1200K|   105M|   5120   (1) |
+|*  6 |     TABLE ACCESS FULL        | ORDERS        |   15M |  1680M|  86400   (1) |
+-------------------------------------------------------------------------------------
+
+3) 바인드 변수 예시:
+:P_YM = '202612'
+
+4) 보정 학습 테스트용 최종 SQL (하단 [보정된 최종 SQL]에 붙여넣어 Diff & 학습 확인):
+
+SELECT /*+ LEADING(O C) USE_NL(C) INDEX(O IDX_ORDERS_DT_STATUS) */
+       O.ORDER_ID,
+       O.ORDER_DT,
+       O.STATUS_CD,
+       O.TOTAL_AMT,
+       C.CUST_ID,
+       C.CUST_NAME
+  FROM ORDERS O
+  JOIN CUSTOMERS C ON O.CUST_ID = C.CUST_ID
+ WHERE O.ORDER_DT >= TO_DATE(:P_YM || '01', 'YYYYMMDD')
+   AND O.ORDER_DT <  ADD_MONTHS(TO_DATE(:P_YM || '01', 'YYYYMMDD'), 1)
+   AND NOT EXISTS (
+       SELECT 1
+         FROM EXCLUDE_CODES E
+        WHERE E.CODE = O.STATUS_CD
+          AND E.USE_YN = 'Y'
+   )
+ ORDER BY O.ORDER_DT DESC
+
+5) 보정 사유 / 규칙 / 실측 성능 예시:
+- 튜닝 전/후 수행시간 (ms): 4250 -> 42
+- 튜닝 전/후 Buffer Gets: 245800 -> 310
+- 보정 사유: IDX_ORDERS_DT_STATUS의 클러스터링 팩터가 GOOD(298,000)이므로 ORDER_DT 범위 조건으로 드라이빙하고, PK_CUSTOMERS로 NL 조인 유도 및 NOT EXISTS로 Anti-Join 전환
+- 사내 공통 튜닝 규칙: 날짜 컬럼(ORDER_DT)은 절대 TO_CHAR로 좌변 가공하지 않고 >=, < 범위 조건으로 작성한다.
+- 실측 검증 완료(골든 사례): 체크
+
+================================================================================
+
+[시나리오 2] 선행 와일드카드 LIKE + OR 조건 + 대량 조인 (클러스터링 팩터 POOR 검증)
+--------------------------------------------------------------------------------
+1) 원문 Oracle SQL:
+
+SELECT O.ORDER_ID,
+       O.ORDER_DT,
+       C.CUST_NAME,
+       SUM(OI.ITEM_AMT) AS SUM_AMT
+  FROM ORDERS O
+  JOIN ORDER_ITEMS OI ON O.ORDER_ID = OI.ORDER_ID
+  JOIN CUSTOMERS C ON O.CUST_ID = C.CUST_ID
+ WHERE (C.CUST_NAME LIKE '%홍길동%' OR C.REGION_CD = :P_REGION)
+   AND O.STATUS_CD = :P_STATUS
+ GROUP BY O.ORDER_ID, O.ORDER_DT, C.CUST_NAME
+
+2) 바인드 변수 예시:
+:P_REGION = 'SEOUL', :P_STATUS = 'DONE' (전체 1,500만 건 중 85% 차지 - Skew 존재)
+
+3) 점검 포인트:
+- 정적 분석에서 LEADING_WILDCARD_LIKE, OR_PREDICATE 동시 탐지 확인
+- IDX_ORDERS_STATUS의 CF가 POOR(13,200,000)이고 STATUS_CD에 FREQUENCY 히스토그램이 있는 점을 AI 리포트가 근거로 언급하는지 확인
+
+================================================================================
+
+[시나리오 3] 학습 효과(RAG Few-Shot) 회귀 검증용 유사 쿼리
+--------------------------------------------------------------------------------
+※ 시나리오 1을 '보정 사례 저장'한 뒤 아래 쿼리를 다시 자동 튜닝해 보세요.
+  [참조 학습 사례] 배지에 시나리오 1의 CASE-XXXXXXXX ID가 자동 표시되고,
+  등록한 사내 규칙(TO_CHAR 금지, 범위 조건 사용)이 튜닝 SQL에 반영되는지 확인합니다.
+
+SELECT *
+  FROM ORDERS O
+ WHERE TO_CHAR(O.ORDER_DT, 'YYYYMM') = :P_YM
+   AND O.TOTAL_AMT >= 100000
