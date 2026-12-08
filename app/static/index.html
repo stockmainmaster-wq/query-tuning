@@ -513,9 +513,6 @@
     let diffMode = "split";
     let diffDebounceTimer = null;
 
-    // ------------------------------------------------------------------
-    // Safe Fetch & HTML Escape Helpers
-    // ------------------------------------------------------------------
     function escapeHtml(str) {
       return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -566,9 +563,6 @@
       }
     }
 
-    // ------------------------------------------------------------------
-    // Pure JS LCS Diff Engine (Line + Inline Token Level)
-    // ------------------------------------------------------------------
     function computeLcsOps(a, b, eqFn) {
       const m = a.length;
       const n = b.length;
@@ -858,9 +852,6 @@
       copyToClipboard(ddl, `인덱스 DDL #${idx + 1}`);
     }
 
-    // ------------------------------------------------------------------
-    // Oracle DBMS_XPLAN 병목 강조 미리보기
-    // ------------------------------------------------------------------
     function renderXplanPreview(planText) {
       const box = document.getElementById("xplanPreview");
       if (!planText || !planText.trim()) {
@@ -893,9 +884,6 @@
       renderXplanPreview(e.target.value);
     });
 
-    // ------------------------------------------------------------------
-    // Tab Navigation & API Calls
-    // ------------------------------------------------------------------
     function showTab(id, btn) {
       document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
       document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("active"));
