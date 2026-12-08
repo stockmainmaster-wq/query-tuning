@@ -1,15 +1,53 @@
 import json
 import logging
 import re
+import time
 from typing import Any
 from google import genai
 from google.genai import types
 
-from app.config import GEMINI_API_KEY, GEMINI_MODEL
+from app.config import GEMINI_API_KEY, GEMINI_FALLBACK_MODELS, GEMINI_MODEL
 from app.services.oracle_parser import analyze_oracle_sql
 from app.services.storage_sync import store
 
 logger = logging.getLogger(__name__)
+
+TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+TRANSIENT_KEYWORDS = (
+    "503",
+    "429",
+    "UNAVAILABLE",
+    "RESOURCE_EXHAUSTED",
+    "OVERLOADED",
+    "DEADLINE_EXCEEDED",
+    "TIMEOUT",
+)
+NOT_FOUND_KEYWORDS = ("404", "NOT_FOUND")
+RETRY_DELAYS_SEC = (1.5,)  # 모델당 최대 2회 시도 (초회 + 1.5초 후 재시도 1회)
+
+
+def _get_error_code(exc: Exception) -> int | None:
+    for attr in ("code", "status_code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int):
+            return val
+    return None
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    code = _get_error_code(exc)
+    if code in TRANSIENT_STATUS_CODES:
+        return True
+    msg = str(exc).upper()
+    return any(kw in msg for kw in TRANSIENT_KEYWORDS)
+
+
+def _is_not_found_error(exc: Exception) -> bool:
+    code = _get_error_code(exc)
+    if code == 404:
+        return True
+    msg = str(exc).upper()
+    return any(kw in msg for kw in NOT_FOUND_KEYWORDS)
 
 
 def _parse_json_response(raw_text: str | None) -> dict[str, Any]:
@@ -53,6 +91,68 @@ def _normalize_tuning_result(raw: dict[str, Any], fallback_sql: str) -> dict[str
         "oracle_hints": _as_list(raw.get("oracle_hints")),
         "expected_improvement": str(raw.get("expected_improvement") or "-"),
     }
+
+
+def _generate_with_retry_and_fallback(
+    client: Any,
+    system_instruction: str,
+    user_prompt: str,
+    candidate_models: list[str],
+    sleep_fn: Any = time.sleep,
+) -> tuple[str, dict[str, Any], list[str]]:
+    """
+    503/429 일시 장애 시 짧은 재시도 후 폴백 모델로 자동 전환.
+    성공 시 (사용된 모델명, 파싱된 JSON dict, 시도 로그) 반환.
+    """
+    attempts_log: list[str] = []
+    last_exc: Exception | None = None
+
+    for model_name in candidate_models:
+        max_attempts = 1 + len(RETRY_DELAYS_SEC)
+        for attempt_idx in range(max_attempts):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    ),
+                )
+                raw_json = _parse_json_response(getattr(response, "text", None))
+                attempts_log.append(f"{model_name} (시도 {attempt_idx + 1}): 성공")
+                return model_name, raw_json, attempts_log
+            except Exception as exc:
+                last_exc = exc
+                attempts_log.append(
+                    f"{model_name} (시도 {attempt_idx + 1}): {type(exc).__name__}: {exc}"
+                )
+                logger.warning(
+                    "Gemini call failed [%s attempt %d/%d]: %s",
+                    model_name,
+                    attempt_idx + 1,
+                    max_attempts,
+                    exc,
+                )
+
+                if _is_transient_error(exc):
+                    if attempt_idx < len(RETRY_DELAYS_SEC):
+                        sleep_fn(RETRY_DELAYS_SEC[attempt_idx])
+                        continue
+                    # 해당 모델 재시도 소진 -> 다음 폴백 모델로 전환
+                    break
+
+                if _is_not_found_error(exc):
+                    # 모델 미존재 -> 재시도 없이 즉시 다음 폴백 모델로 전환
+                    break
+
+                # API 키 오류, 지역 차단(400) 등 비일시적 오류는 즉시 중단
+                raise
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("호출 가능한 Gemini 모델 후보가 없습니다.")
 
 
 def retrieve_similar_cases(
@@ -108,8 +208,10 @@ def tune_oracle_query(
     if not GEMINI_API_KEY:
         return {
             "model_used": GEMINI_MODEL,
+            "fallback_used": False,
             "ai_status": "skipped",
             "ai_error": None,
+            "attempts": [],
             "analysis": analysis,
             "matched_tables": list(matched_schemas.keys()),
             "similar_cases_used": [c.get("id") for c in similar_cases],
@@ -154,35 +256,36 @@ def tune_oracle_query(
         indent=2,
     )
 
+    candidate_models = [GEMINI_MODEL, *GEMINI_FALLBACK_MODELS]
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                temperature=0.2,
-            ),
+        used_model, raw_json, attempts_log = _generate_with_retry_and_fallback(
+            client=client,
+            system_instruction=system_instruction,
+            user_prompt=user_prompt,
+            candidate_models=candidate_models,
         )
-        raw_json = _parse_json_response(getattr(response, "text", None))
         tuning_json = _normalize_tuning_result(raw_json, sql)
         return {
-            "model_used": GEMINI_MODEL,
+            "model_used": used_model,
+            "fallback_used": used_model != GEMINI_MODEL,
             "ai_status": "ok",
             "ai_error": None,
+            "attempts": attempts_log,
             "analysis": analysis,
             "matched_tables": list(matched_schemas.keys()),
             "similar_cases_used": [c.get("id") for c in similar_cases],
             "tuning_result": tuning_json,
         }
     except Exception as exc:
-        logger.exception("Gemini tuning failed (model=%s): %s", GEMINI_MODEL, exc)
-        err_msg = f"[{GEMINI_MODEL}] {type(exc).__name__}: {exc}"
+        logger.exception("Gemini tuning failed across models %s: %s", candidate_models, exc)
+        err_msg = f"[{', '.join(candidate_models)}] {type(exc).__name__}: {exc}"
         return {
             "model_used": GEMINI_MODEL,
+            "fallback_used": False,
             "ai_status": "error",
             "ai_error": err_msg,
+            "attempts": [],
             "analysis": analysis,
             "matched_tables": list(matched_schemas.keys()),
             "similar_cases_used": [c.get("id") for c in similar_cases],
@@ -192,6 +295,6 @@ def tune_oracle_query(
                 "changes_summary": [f"AI 호출 오류로 정적 분석 결과만 반환됨: {err_msg}"],
                 "index_recommendations": [],
                 "oracle_hints": [],
-                "expected_improvement": "Render 환경변수(GEMINI_MODEL, GEMINI_API_KEY) 및 할당량을 확인한 뒤 다시 실행하세요.",
+                "expected_improvement": "잠시 후 재시도하거나 Render 환경변수(GEMINI_MODEL, GEMINI_FALLBACK_MODELS)를 확인하세요.",
             },
         }
