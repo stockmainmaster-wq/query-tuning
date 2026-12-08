@@ -1,5 +1,3 @@
-import csv
-import io
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -12,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.services.oracle_parser import analyze_oracle_sql, parse_oracle_ddl
+from app.services.stats_importer import merge_oracle_stats_csv
 from app.services.storage_sync import store
 from app.services.tuner import tune_oracle_query
 
@@ -51,6 +50,13 @@ class StatsUpsertRequest(BaseModel):
 
 class StatsCsvImportRequest(BaseModel):
     csv_text: str
+    stat_type: str = "AUTO"  # AUTO | TABLE | COLUMN | INDEX
+
+
+class StatsBundleImportRequest(BaseModel):
+    tables_csv: str = ""
+    columns_csv: str = ""
+    indexes_csv: str = ""
 
 
 class FeedbackRequest(BaseModel):
@@ -149,34 +155,56 @@ async def upsert_stats(req: StatsUpsertRequest):
 
 @app.post("/api/stats/csv")
 async def import_stats_csv(req: StatsCsvImportRequest):
-    """USER_TABLES 추출 CSV 일괄 반영 (헤더: TABLE_NAME,NUM_ROWS,BLOCKS,AVG_ROW_LEN,LAST_ANALYZED)"""
-    reader = csv.DictReader(io.StringIO(req.csv_text.strip()))
+    """단일 CSV/TSV 자동 판별 임포트 (TABLE / COLUMN / INDEX 모두 지원)"""
     data = store.read("stats.json")
-    tables = data.setdefault("tables", {})
-    updated = []
+    summary = merge_oracle_stats_csv(data, req.csv_text, stat_type=req.stat_type)
 
-    for row in reader:
-        norm = {k.strip().upper(): (v.strip() if v else "") for k, v in row.items() if k}
-        tname = norm.get("TABLE_NAME", "").upper()
-        if not tname:
-            continue
-        existing = tables.get(tname, {"columns": [], "indexes": []})
-        existing.update({
-            "table_name": tname,
-            "num_rows": int(norm.get("NUM_ROWS") or 0),
-            "blocks": int(norm.get("BLOCKS") or 0),
-            "avg_row_len": int(norm.get("AVG_ROW_LEN") or 0),
-            "last_analyzed": norm.get("LAST_ANALYZED", ""),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        })
-        tables[tname] = existing
-        updated.append(tname)
+    if not summary["tables_touched"]:
+        raise HTTPException(
+            status_code=400,
+            detail="파싱 가능한 Oracle 통계 행이 없습니다. 헤더(TABLE_NAME 등)를 확인하세요.",
+        )
 
-    if not updated:
-        raise HTTPException(status_code=400, detail="유효한 TABLE_NAME 행이 없습니다.")
+    c = summary["counts"]
+    commit_msg = (
+        f"stats: import T:{c['table']} C:{c['column']} I:{c['index']} "
+        f"({len(summary['tables_touched'])} tables)"
+    )
+    sync_res = await store.write("stats.json", data, commit_msg)
+    return {**summary, "sync": sync_res}
 
-    sync_res = await store.write("stats.json", data, f"stats: csv import ({len(updated)} tables)")
-    return {"imported_tables": updated, "sync": sync_res}
+
+@app.post("/api/stats/import-bundle")
+async def import_stats_bundle(req: StatsBundleImportRequest):
+    """USER_TABLES + USER_TAB_COL_STATISTICS + USER_INDEXES 3종 일괄 병합"""
+    data = store.read("stats.json")
+    touched: set[str] = set()
+    total_counts = {"table": 0, "column": 0, "index": 0}
+
+    for text, kind in (
+        (req.tables_csv, "TABLE"),
+        (req.columns_csv, "COLUMN"),
+        (req.indexes_csv, "INDEX"),
+    ):
+        if text.strip():
+            res = merge_oracle_stats_csv(data, text, stat_type=kind)
+            touched.update(res["tables_touched"])
+            for k in total_counts:
+                total_counts[k] += res["counts"][k]
+
+    if not touched:
+        raise HTTPException(status_code=400, detail="반영할 통계 CSV 데이터가 비어 있습니다.")
+
+    commit_msg = (
+        f"stats: bundle import T:{total_counts['table']} "
+        f"C:{total_counts['column']} I:{total_counts['index']} ({len(touched)} tables)"
+    )
+    sync_res = await store.write("stats.json", data, commit_msg)
+    return {
+        "tables_touched": sorted(touched),
+        "counts": total_counts,
+        "sync": sync_res,
+    }
 
 
 # 4. 자동튜닝 결과 보정 및 학습

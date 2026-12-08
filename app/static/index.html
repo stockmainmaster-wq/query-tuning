@@ -66,9 +66,19 @@
 
   <!-- 3. 통계정보 관리 -->
   <div id="stats" class="panel">
-    <label>Oracle USER_TABLES 추출 CSV 붙여넣기</label>
-    <textarea id="statsCsv" rows="7" placeholder="TABLE_NAME,NUM_ROWS,BLOCKS,AVG_ROW_LEN,LAST_ANALYZED&#10;ORDERS,15000000,245000,112,2026-12-01"></textarea>
-    <button class="primary" onclick="importStatsCsv()">통계 CSV 일괄 반영</button>
+    <p style="margin-top:0;color:#475569;font-size:14px;">
+      CSV(쉼표) 또는 SQL 툴 그리드 복사(탭 구분) 결과를 그대로 붙여넣으세요. 필요한 항목만 입력해도 기존 데이터에 안전하게 병합됩니다.
+    </p>
+    <label>1) 테이블 통계 (USER_TABLES)</label>
+    <textarea id="tablesCsv" rows="4" placeholder="TABLE_NAME,NUM_ROWS,BLOCKS,AVG_ROW_LEN,PARTITIONED,LAST_ANALYZED"></textarea>
+
+    <label>2) 컬럼 통계 - NDV · NULL · 히스토그램 (USER_TAB_COL_STATISTICS)</label>
+    <textarea id="columnsCsv" rows="5" placeholder="TABLE_NAME,COLUMN_NAME,NUM_DISTINCT,NUM_NULLS,DENSITY,NUM_BUCKETS,HISTOGRAM,AVG_COL_LEN,LAST_ANALYZED"></textarea>
+
+    <label>3) 인덱스 통계 - BLEVEL · 클러스터링 팩터 (USER_INDEXES + USER_IND_COLUMNS)</label>
+    <textarea id="indexesCsv" rows="5" placeholder="TABLE_NAME,INDEX_NAME,INDEX_TYPE,UNIQUENESS,BLEVEL,LEAF_BLOCKS,DISTINCT_KEYS,CLUSTERING_FACTOR,NUM_ROWS,INDEX_COLUMNS,LAST_ANALYZED"></textarea>
+
+    <button class="primary" onclick="importStatsBundle()">통계정보 3종 일괄 병합 및 GitHub 동기화</button>
     <pre id="statsList">로딩 중...</pre>
   </div>
 
@@ -140,13 +150,25 @@
       loadSchemas();
     }
 
-    async function importStatsCsv() {
-      const res = await fetch('/api/stats/csv', {
+    async function importStatsBundle() {
+      const res = await fetch('/api/stats/import-bundle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csv_text: document.getElementById('statsCsv').value })
+        body: JSON.stringify({
+          tables_csv: document.getElementById('tablesCsv').value,
+          columns_csv: document.getElementById('columnsCsv').value,
+          indexes_csv: document.getElementById('indexesCsv').value
+        })
       });
-      alert(JSON.stringify(await res.json()));
+      const data = await res.json();
+      if (!res.ok) {
+        alert('오류: ' + (data.detail || JSON.stringify(data)));
+        return;
+      }
+      alert(
+        `병합 완료 (대상 테이블 ${data.tables_touched.length}개 | ` +
+        `테이블:${data.counts.table}, 컬럼:${data.counts.column}, 인덱스:${data.counts.index})`
+      );
       loadStats();
     }
 
